@@ -16,6 +16,24 @@ class ExplorationQtTests(unittest.TestCase):
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
 
+    def test_reopened_card_shows_persisted_route_and_not_default_route(self):
+        from DyberPet.assistant.growth import Completion, record_completion
+        from DyberPet.assistant.exploration import depart
+        from DyberPet.assistant.exploration_ui import ExplorationPanel
+        store = SimpleNamespace(taskData={}, save_data=lambda: None)
+        record_completion(store, Completion("library-xp", "Kitty", "focus", 100, "2026-11-28"))
+        depart(store, "Kitty", "library", 1795840000)
+        card = ExplorationPanel(lambda: store, lambda: "Kitty",
+                                clock=lambda: 1795840001)
+        try:
+            self.assertEqual(card.route.currentData(), "library")
+            self.assertFalse(card.route.isEnabled())
+            self.assertIn("星纹书签", card.route_detail.text())
+            self.assertIn("星光图书馆", card.status.text())
+        finally:
+            card.close()
+            card.deleteLater()
+
     def test_depart_offline_claim_switch_role_and_hide_timer(self):
         from DyberPet.assistant.growth import Completion, record_completion
         from DyberPet.assistant.exploration_ui import ExplorationPanel

@@ -82,16 +82,25 @@ class ExplorationPanel(QGroupBox):
             self.status.setText(str(exc))
             self.progress.setValue(0)
             self.progress.setFormat("不可用")
+            self.route.setEnabled(False)
             self.route_detail.clear()
             self.collection.clear()
             self.history.clear()
             return
         self.balance.setText("{} · 可用 {} 活跃值（累计获得 {}）".format(
             role, info["available"], info["earned"]))
+        active = info["active"]
+        if active and self.route.currentData() != active["route"]:
+            # The persisted trip, not a default selection, owns the display
+            # after restart or switching back to another character.
+            old = self.route.blockSignals(True)
+            try:
+                self.route.setCurrentIndex(self.route.findData(active["route"]))
+            finally:
+                self.route.blockSignals(old)
         selected = ROUTES[self.route.currentData()]
         self.route_detail.setText("{}\nLv.{} 解锁 · 固定收藏：{}".format(
             selected.description, selected.level, selected.collectible))
-        active = info["active"]
         if active:
             self._active_id = active["id"]
             route = ROUTES[active["route"]]
