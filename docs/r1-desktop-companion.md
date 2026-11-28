@@ -191,3 +191,10 @@ Windows run 46162534203、Linux run 46162534155；两份 JSON 工件分别为 15
 ### R1-H2 用户文档与候选包
 
 新增 `docs/r1-user-guide-zh.md` 和 `docs/r1-release-candidate.md`，Windows/Linux 两个便携包均将其复制为 `R1_USER_GUIDE_ZH.md` 与 `R1_RELEASE_CANDIDATE.md`。用户指南覆盖安装、角色导入、多角色、装扮、房间、互动、本地模型、截图隐私、桌面授权和数据升级；候选说明列出性能证据、工件、限制和主干依赖状态。文档打包回归接入 Windows/Linux 构建。H2 head e63f888 的 Windows、Linux、助手与 Live2D 四条工作流全部 PASS；主干仍为 7d9a740，未自行合并/打 tag。
+
+### R1-H3 综合交付面向 main（2026-11-28）
+
+- 前一 H2 冻结 head 2dec467 四条相关工作流全绿。直接比较 main 7d9a740…2dec467：ahead 162、behind 0、150 个变更文件。保留 #99–#105 历史阶段 PR；将 #106 base 从 G 分支改为 main，成为唯一综合交付审查入口，不提前合并、不自批、不创建正式 tag。
+- 复核原始性能 JSON 15270498659 / 15269993821：Windows offscreen 60.018s、CPU 2.00% 单核、RSS +0.25MiB、tick/draw/room/UI p95=0.256/0.083/1.216/29.173ms；Linux X11 90.008s、CPU 1.74%、RSS +0.27MiB、p95=0.242/0.081/0.945/1.282ms。两份报告全部门槛 PASS。纠正 PR 旧说明中 Windows 指标混用早期快照的错误。
+- 精简中文/英文 README，明确 fork R1 与原项目 Release 区别，统一下载、角色导入、功能菜单与教程入口；保留原 README 的不可变提交历史链接和许可致谢。修正旧个人角色安装指南对 123 套占位素材的过时说明，以及 Windows/Linux 文档的旧 PR 下载指引。新 head 综合 CI 尚待验收。
+- 当前未获得实体用户的 DPI、多屏、音频、GPU、真实大型二创角色和过夜运行结果；独立 Live2D 的原生统一房间/装扮不在现有完成范围。不可将 CI PASS 标为全部产品完成。

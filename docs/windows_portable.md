@@ -4,7 +4,7 @@
 
 ## One-command build (PowerShell, Windows)
 
-Clone `clonetimer/DyberPet` and check out the revision being tested. The AI-runtime continuation, including first-use setup and trial diagnostics, is on `feat/ai-companion-runtime-20261117` / [PR #99](https://github.com/clonetimer/DyberPet/pull/99); it is not yet merged into `main`. Use the exact artifact linked in the PR Validation for that head, or check out that branch to build it. Use Python 3.11.
+Clone `clonetimer/DyberPet` and check out the exact revision being tested. For R1, see the [integrated delivery PR #106](https://github.com/clonetimer/DyberPet/pull/106), its passing workflow artifacts and [R1 user guide](r1-user-guide-zh.md). Do not assume main already contains R1 before the integrated PR is merged. Use Python 3.11.
 
 ```powershell
 python -m pip install -r requirements-windows-portable.txt

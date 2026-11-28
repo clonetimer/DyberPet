@@ -668,3 +668,9 @@
 - **证据：** H2 head e63f888，Windows run 46162129745 与 Linux run 46162534155、助手 run 46162534203、Live2D run 46162534161 全部成功。已下载并检查 Windows 嵌套 ZIP 和 Linux TAR.GZ，均包含 `R1_USER_GUIDE_ZH.md`、`R1_RELEASE_CANDIDATE.md` 和构建元信息；两平台 BUILD_INFO 指向相同 PR merge build commit aeb0d912。
 - **改动：** Windows/Linux 用户指南随包，性能报告更新为 H2 实际数值；文档测试验证关键菜单、安全边界、数据路径和打包脚本。
 - **边界：** 工件是临时 CI 候选，尚非稳定发布；main 未合并，真机/长时验证待用户完成。
+
+## 91. R1-H3：从逐阶段 CI 收口到唯一 main-target 综合验收
+
+- 冻结 H2 exact head 2dec467；比较 main ahead 162 / behind 0 / 150 files，无分叉，#106 retarget main 后可合并。保留 #99–#105 审查与证据，未自批、未合并。主干集成 CI 重新跑。
+- 复读性能原 JSON 而非转述 PR 表格：Windows CPU 2.00%、RSS +0.25MiB，Linux CPU 1.74%、RSS +0.27MiB，全部门槛通过；确认 Windows 冻结 ZIP 包内中文指南、候选记录、EXE 与 BUILD_INFO。
+- README 改为用户任务式入口，保留旧历史链接/许可致谢；同步纠正已剔除占位素材与旧分支下载说明。避免用户误装上游旧版本或把模板当成角色。最终 main-target CI 与实体设备验收仍待。

@@ -8,16 +8,16 @@ R1-A 至 R1-G3 包含本地 AI 助手、多模型角色路由、单次屏幕分�
 
 ## 2. 性能验收证据
 
-H2 验收 head：`e63f888f8cfd19762041c92f0cb9a197b4970f96`；Windows/Linux 候选包的 `BUILD_INFO.json` 均记录 PR merge build commit `aeb0d9125a152ce69f4dd85ae55d9b925cd4d655`。
+前一阶段冻结候选 head：`2dec46700d490c76bd609b90367f2d0f530717c3`（H2 的原目标为 G 分支）；Windows/Linux 性能工件分别为 15270498659、15269993821。以下指标来自重新下载并读取的原始 JSON，不是本次 main-target 新提交的测量结果。Windows ZIP 的 `BUILD_INFO.json` 记录 PR merge build commit `a2a362ff8e27227f29056b35d49ed7ef5226ca4e`。
 
 | 指标 | Windows Qt（60 秒） | Linux X11（90 秒） | 初始预算 |
 |---|---:|---:|---:|
-| CPU 单核占用 | 1.80% | 1.48% | ≤90% |
-| RSS 增长 | +0.30 MiB | +0.27 MiB | ≤128 MiB |
-| 小队 tick p95 | 0.257 ms | 0.204 ms | ≤20 ms |
-| 陪伴帧绘制 p95 | 0.079 ms | 0.068 ms | ≤40 ms |
-| 房间绘制 p95 | 1.260 ms | 0.849 ms | ≤60 ms |
-| UI 定时延迟 p95 | 29.155 ms | 0.804 ms | ≤250 ms |
+| CPU 单核占用 | 2.00% | 1.74% | ≤90% |
+| RSS 增长 | +0.25 MiB | +0.27 MiB | ≤128 MiB |
+| 小队 tick p95 | 0.256 ms | 0.242 ms | ≤20 ms |
+| 陪伴帧绘制 p95 | 0.083 ms | 0.081 ms | ≤40 ms |
+| 房间绘制 p95 | 1.216 ms | 0.945 ms | ≤60 ms |
+| UI 定时延迟 p95 | 29.173 ms | 1.282 ms | ≤250 ms |
 | 完成的伙伴互动 | 3 | 4 | ≥2 |
 | 房间开关循环 | 3 | 3 | 3 |
 
@@ -25,19 +25,19 @@ H2 验收 head：`e63f888f8cfd19762041c92f0cb9a197b4970f96`；Windows/Linux 候�
 
 ## 3. 自动化运行与候选包
 
-- Desktop pet assistant：run `46162534203`，矩阵单测、Qt GUI 与 Windows soak 全部通过。
-- Windows portable candidate：run `46162129745`，EXE 构建、文档随包与 smoke 通过。
-- Linux X11 acceptance and portable candidate：run `46162534155`，真实 Qt/X11、90秒 soak、文档随包、冻结可执行文件与归档均通过。
-- Doro standalone Live2D：run `46162534161`，安全回归通过。
+- Desktop pet assistant：run `46163388438`，矩阵单测、Qt GUI 与 Windows soak 全部通过。
+- Windows portable candidate：run `46163388482`，EXE 构建、文档随包与 smoke 通过。
+- Linux X11 acceptance and portable candidate：run `46163388407`，真实 Qt/X11、90秒 soak、文档随包、冻结可执行文件与归档均通过。
+- Doro standalone Live2D：run `46163388476`，安全回归通过。
 
-临时 GitHub Actions 工件（有效期有限；以下为包含中文指南的 H2 验收快照）：
+临时 GitHub Actions 工件（有效期有限；以下为上一轮包含中文指南的 H2 冻结验收快照；本次 main-target 的新 CI 完成后以 PR 最新工件为准）：
 
-- [Windows 便携包（约 108 MB，含 R1_USER_GUIDE_ZH.md）](https://github.com/clonetimer/DyberPet/actions/runs/46162129745/artifacts/15269908494)
-- [Linux x86_64 便携包（约 114 MB，含 R1_USER_GUIDE_ZH.md）](https://github.com/clonetimer/DyberPet/actions/runs/46162534155/artifacts/15270582261)
-- [Windows 性能报告 JSON](https://github.com/clonetimer/DyberPet/actions/runs/46162534203/artifacts/15270218470)
-- [Linux 性能报告 JSON](https://github.com/clonetimer/DyberPet/actions/runs/46162534155/artifacts/15270347031)
-- [真实房间窗口截图（X11）](https://github.com/clonetimer/DyberPet/actions/runs/46162534155/artifacts/15269742973)
-- [真实伙伴互动截图（X11）](https://github.com/clonetimer/DyberPet/actions/runs/46162534155/artifacts/15269633234)
+- [Windows 便携包（约 108 MB，含 R1_USER_GUIDE_ZH.md）](https://github.com/clonetimer/DyberPet/actions/runs/46163388482/artifacts/15271035255)
+- [Linux x86_64 便携包（约 114 MB，含 R1_USER_GUIDE_ZH.md）](https://github.com/clonetimer/DyberPet/actions/runs/46163388407/artifacts/15270667898)
+- [Windows 性能报告 JSON](https://github.com/clonetimer/DyberPet/actions/runs/46163388438/artifacts/15270498659)
+- [Linux 性能报告 JSON](https://github.com/clonetimer/DyberPet/actions/runs/46163388407/artifacts/15269993821)
+- [真实房间窗口截图（X11）](https://github.com/clonetimer/DyberPet/actions/runs/46163388407/artifacts/15270048834)
+- [真实伙伴互动截图（X11）](https://github.com/clonetimer/DyberPet/actions/runs/46163388407/artifacts/15269609237)
 
 后续重新构建的工件可能具有新的 run/artifact ID；请以最新 PR 工作流和包内 `BUILD_INFO.json` 的 source commit 为准，不要把工件名或 PR 编号当作版本号。
 
@@ -59,4 +59,4 @@ H2 验收 head：`e63f888f8cfd19762041c92f0cb9a197b4970f96`；Windows/Linux 候�
 
 ## 6. 主干整合状态
 
-R1 采用逐阶段 PR 堆栈。当前 main 基线为 `7d9a740d1148a7e41015f7ebca69ffed41c5a14d`；阶段 PR #99–#106 仍按依赖顺序等待看护侧审核/整合。R1-H 不自行合并 main、不自行创建正式 tag。只有主干整合后重新跑 CI、由看护侧批准，才可制作正式稳定版本。
+R1 前期采用逐阶段 PR 堆栈。综合交付 [PR #106](https://github.com/clonetimer/DyberPet/pull/106) 已将 base 改为 main（检查时基线 `7d9a740d1148a7e41015f7ebca69ffed41c5a14d`），此前冻结候选领先 162 个提交、落后 0 个。#99–#105 保留原阶段审查与证据，不自行关闭。等待 main-target 同一 head 全量 CI 和看护侧审查。不要将之前阶段的绿灯替代本次主干验收；不自行合并 main 或创建正式 tag。
