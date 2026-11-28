@@ -685,6 +685,11 @@ class PetWidget(QWidget):
     def _sync_presence_action(self, enabled):
         if self._click_through_action is not None:
             self._click_through_action.setChecked(enabled)
+            # RoundMenu uses a plain list delegate, so make the state visible
+            # even on themes that do not draw QAction check marks.
+            self._click_through_action.setText(
+                self.tr("关闭鼠标穿透（恢复互动）") if enabled
+                else self.tr("开启鼠标穿透（托盘恢复）"))
 
     def _toggle_desktop_click_through(self, checked):
         if checked and (self.is_follow_mouse or settings.draging):
@@ -1092,9 +1097,9 @@ class PetWidget(QWidget):
         ])
         self.StatMenu.addSeparator()
 
-        self._click_through_action = Action(QIcon(), self.tr("鼠标穿透（托盘恢复）"))
+        self._click_through_action = Action(QIcon(), self.tr("开启鼠标穿透（托盘恢复）"))
         self._click_through_action.setCheckable(True)
-        self._click_through_action.setChecked(self._desktop_presence.enabled)
+        self._sync_presence_action(self._desktop_presence.enabled)
         self._click_through_action.triggered.connect(self._toggle_desktop_click_through)
         self.StatMenu.addActions([
             self._click_through_action,

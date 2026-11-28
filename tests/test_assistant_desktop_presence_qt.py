@@ -18,7 +18,7 @@ class DesktopPresenceQtTests(unittest.TestCase):
 
     def setUp(self):
         from DyberPet.assistant.desktop_presence import DesktopPresence
-        self.window = QWidget(flags=Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
+        self.window = QWidget(None, Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
         self.window.resize(180, 140)
         self.window.move(60, 70)
         self.window.show()
