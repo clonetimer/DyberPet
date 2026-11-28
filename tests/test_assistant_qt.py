@@ -40,6 +40,40 @@ class AssistantQtTests(unittest.TestCase):
         self.dialog.deleteLater()
         QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
+    def test_compact_chat_reuses_controls_draft_and_character_history(self):
+        self.dialog.show()
+        self.app.processEvents()
+        original_message = self.dialog.message
+        original_log = self.dialog.chat_log
+        original_send = self.dialog.send_button
+        self.dialog.message.setText("草稿")
+        self.assertTrue(self.dialog.set_compact_mode(True))
+        self.app.processEvents()
+        self.assertTrue(self.dialog.compact_mode)
+        self.assertTrue(original_message.isVisible())
+        self.assertFalse(self.dialog.content_scroll.isVisible())
+        self.assertIs(original_log, self.dialog.chat_log)
+        self.assertIs(original_message, self.dialog.message)
+        self.assertEqual(original_message.text(), "草稿")
+        with patch.object(self.dialog, "_send_chat") as send:
+            original_send.click()
+        send.assert_called_once_with("草稿")
+        self.dialog._compact_full_button.click()
+        self.app.processEvents()
+        self.assertFalse(self.dialog.compact_mode)
+        self.assertTrue(self.dialog.content_scroll.isVisible())
+        self.assertIs(original_send, self.dialog.send_button)
+        self.assertEqual(original_message.text(), "草稿")
+        self.assertTrue(self.dialog.set_compact_mode(True))
+        self.dialog.set_character("Doro")
+        self.assertEqual(self.dialog._compact_title.text(), "与 Doro 聊天")
+
+    def test_compact_chat_refuses_pending_attachment(self):
+        self.dialog._pending_file_context = {"name": "private.md", "content": "private"}
+        self.assertFalse(self.dialog.set_compact_mode(True))
+        self.assertFalse(self.dialog.compact_mode)
+        self.assertIsNotNone(self.dialog._pending_file_context)
+
     def test_ai_reply_note_is_created_only_after_user_confirmation(self):
         self.dialog._last_reply = "这是 AI 生成的便签内容。"
         with patch("PySide6.QtWidgets.QInputDialog.getText",

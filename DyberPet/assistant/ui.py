@@ -467,6 +467,88 @@ class PetAssistantDialog(QDialog):
         self.status.setWordWrap(True)
         body.addWidget(self.status)
 
+        # Keep exactly one set of chat controls. The compact page moves
+        # the existing widgets rather than creating another session/store.
+        self._compact_mode = False
+        self._full_geometry = None
+        self._full_voice_box = voice_chat
+        self._compact_host = QWidget(self)
+        compact_layout = QVBoxLayout(self._compact_host)
+        compact_layout.setContentsMargins(10, 8, 10, 8)
+        compact_layout.setSpacing(6)
+        header = QHBoxLayout()
+        self._compact_title = QLabel("与 " + self.character_name + " 聊天")
+        self._compact_title.setTextFormat(Qt.TextFormat.PlainText)
+        header.addWidget(self._compact_title, 1)
+        self._compact_full_button = QPushButton("完整助手")
+        self._compact_full_button.setAutoDefault(False)
+        self._compact_full_button.clicked.connect(lambda: self.set_compact_mode(False))
+        header.addWidget(self._compact_full_button)
+        compact_layout.addLayout(header)
+        self._compact_activity = QHBoxLayout()
+        compact_layout.addLayout(self._compact_activity)
+        self._compact_chat = QVBoxLayout()
+        compact_layout.addLayout(self._compact_chat, 1)
+        self._compact_input = QHBoxLayout()
+        compact_layout.addLayout(self._compact_input)
+        self._compact_status = QVBoxLayout()
+        compact_layout.addLayout(self._compact_status)
+        self._compact_widgets = [
+            (activity_row, activity_row.indexOf(self.activity_status), self.activity_status,
+             self._compact_activity, 1),
+            (activity_row, activity_row.indexOf(self.stop_generation_button), self.stop_generation_button,
+             self._compact_activity, 0),
+            (body, body.indexOf(self.chat_log), self.chat_log, self._compact_chat, 1),
+            (body, body.indexOf(self.status), self.status, self._compact_status, 0),
+            (message_row, message_row.indexOf(self.message), self.message, self._compact_input, 1),
+            (message_row, message_row.indexOf(self.send_button), self.send_button, self._compact_input, 0),
+        ]
+        outer.addWidget(self._compact_host, 1)
+        self._compact_host.hide()
+
+    @property
+    def compact_mode(self):
+        return self._compact_mode
+
+    def set_compact_mode(self, enabled):
+        enabled = bool(enabled)
+        if enabled == self._compact_mode:
+            return True
+        if enabled and (self.voice_conversation.active
+                        or self._pending_file_context is not None
+                        or (self._job is not None and self._activity_kind != "chat")
+                        or self._task_session is not None):
+            self.status.setText("请先在完整助手处理当前语音、附件或任务，再切换快速聊天。")
+            return False
+        if enabled:
+            self._full_geometry = self.geometry()
+            self._full_voice_box.hide()
+            self.content_scroll.hide()
+            for layout, _, widget, target, stretch in self._compact_widgets:
+                layout.removeWidget(widget)
+                target.addWidget(widget, stretch)
+                widget.show()
+            self._compact_host.show()
+            self._compact_mode = True
+            self.layout().activate()
+            area = self.screen().availableGeometry()
+            self.resize(min(380, area.width()), min(300, area.height()))
+        else:
+            self._compact_host.hide()
+            for layout, index, widget, target, stretch in self._compact_widgets:
+                target.removeWidget(widget)
+                # Restore original slots, preserving input and scroll history.
+                layout.insertWidget(index, widget, stretch if widget in
+                                    (self.chat_log, self.message) else 0)
+                widget.show()
+            self.content_scroll.show()
+            self._full_voice_box.show()
+            self._compact_mode = False
+            self.layout().activate()
+            if self._full_geometry is not None:
+                self.setGeometry(self._full_geometry)
+        return True
+
     def set_character(self, name: str):
         if self.character_name == name:
             return
@@ -483,6 +565,7 @@ class PetAssistantDialog(QDialog):
         self.character_name = name
         self._apply_character_audio()
         self.setWindowTitle("桌宠助手 · " + name)
+        self._compact_title.setText("与 " + name + " 聊天")
         self._sync_guga_controls()
         profile = resolve_profile(name)
         persona = profile.key if profile and profile.key in PERSONAS else "companion"
@@ -1604,6 +1687,9 @@ class PetAssistantDialog(QDialog):
             self._job_error(str(exc))
 
     def send_message(self):
+        if self._compact_mode and self._pending_file_context is not None:
+            self.status.setText("有待发送附件，请打开完整助手确认后发送。")
+            return
         if self.voice_conversation.active:
             self.status.setText("语音对话进行中，键盘草稿已保留；结束后可发送。")
             return

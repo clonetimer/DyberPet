@@ -78,6 +78,34 @@ class DesktopPresenceQtTests(unittest.TestCase):
         set_flag_preserving_window(self.window, Qt.WindowStaysOnTopHint, False)
         self.assertFalse(self.window.isVisible())
 
+    def test_fixed_perch_pins_after_movement_and_work_area_change(self):
+        from DyberPet.assistant.desktop_presence import FixedPerch, bottom_right_position
+        area = QRect(-900, 20, 900, 700)
+        perch = FixedPerch(self.window, lambda: area)
+        self.addCleanup(perch.set_enabled, False)
+        perch.set_enabled(True)
+        self.assertEqual(self.window.pos(), bottom_right_position(area, self.window.size()))
+        self.window.move(-700, 50)
+        perch.pin()
+        self.assertEqual(self.window.pos(), bottom_right_position(area, self.window.size()))
+        area = QRect(100, 50, 800, 600)
+        perch.pin()
+        self.assertEqual(self.window.pos(), bottom_right_position(area, self.window.size()))
+        perch.set_enabled(False)
+        self.window.move(200, 200)
+        perch.pin()
+        self.assertEqual(self.window.pos(), QPoint(200, 200))
+        self.assertFalse(perch._timer.isActive())
+
+    def test_compact_chat_position_stays_inside_work_area(self):
+        from DyberPet.assistant.desktop_presence import compact_chat_position
+        area = QRect(-1000, 40, 1000, 700)
+        size = QSize(360, 290)
+        for pet in (QRect(-170, 600, 170, 140), QRect(-970, 40, 140, 120),
+                    QRect(-170, 40, 170, 120)):
+            pos = compact_chat_position(area, pet, size)
+            self.assertTrue(area.contains(QRect(pos, size)))
+
     def test_recall_geometry_respects_work_area_and_negative_screen_origin(self):
         from DyberPet.assistant.desktop_presence import bottom_right_position
         area = QRect(-1920, 40, 1920, 1000)

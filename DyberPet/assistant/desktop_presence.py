@@ -69,3 +69,52 @@ class DesktopPresence(QObject):
     def check_recovery(self):
         if self._enabled and (not self._tray_available() or not self._supported()):
             self.set_click_through(False)
+
+
+def compact_chat_position(area, pet, size, gap=8):
+    """Prefer above the pet; otherwise use an adjacent position, clamped to work area."""
+    width, height = size.width(), size.height()
+    x = pet.center().x() - width // 2
+    y = pet.top() - height - gap
+    if y < area.top():
+        y = pet.top()
+        x = pet.left() - width - gap
+        if x < area.left():
+            x = pet.right() + 1 + gap
+    x = max(area.x(), min(x, area.x() + area.width() - width))
+    y = max(area.y(), min(y, area.y() + area.height() - height))
+    return QPoint(x, y)
+
+
+class FixedPerch(QObject):
+    """Keep an opted-in native sprite window on a screen's work-area floor."""
+    def __init__(self, window, work_area):
+        super().__init__(window)
+        self._window = window
+        self._work_area = work_area
+        self.enabled = False
+        self._timer = QTimer(self)
+        self._timer.setInterval(500)
+        self._timer.timeout.connect(self._tick)
+
+    def set_enabled(self, enabled):
+        self.enabled = bool(enabled)
+        if self.enabled:
+            self.pin()
+            self._timer.start()
+        else:
+            self._timer.stop()
+
+    def _tick(self):
+        if self._window.isVisible():
+            self.pin()
+
+    def pin(self):
+        if not self.enabled:
+            return
+        area = self._work_area()
+        if area is None or area.isEmpty():
+            return
+        pos = bottom_right_position(area, self._window.size())
+        if self._window.pos() != pos:
+            self._window.move(pos)

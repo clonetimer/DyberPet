@@ -31,7 +31,8 @@ from DyberPet.assistant.speech_sync import available_talk_action
 from DyberPet.assistant.interaction_sync import available_interaction_action
 from DyberPet.assistant.preferences import load as load_assistant_preferences
 from DyberPet.assistant.desktop_presence import (
-    DesktopPresence, bottom_right_position, set_flag_preserving_window,
+    DesktopPresence, FixedPerch, bottom_right_position, compact_chat_position,
+    set_flag_preserving_window,
 )
 
 # initialize settings
@@ -418,6 +419,9 @@ class PetWidget(QWidget):
             lambda: QApplication.platformName().lower() in ("windows", "xcb"))
         self._desktop_presence.changed.connect(self._sync_presence_action)
         self._click_through_action = None
+        self._perch_action = None
+        self._perch_screen_name = None
+        self._perch = FixedPerch(self, self._perch_work_area)
 
         # 鼠标拖拽初始属性
         self.is_follow_mouse = False
@@ -485,6 +489,7 @@ class PetWidget(QWidget):
 
     def moveEvent(self, event):
         self.move_sig.emit(self.pos().x()+self.width()//2, self.pos().y()+self.height())
+        self._position_compact_assistant()
 
     def enterEvent(self, event):
         # Change the cursor when it enters the window
@@ -537,6 +542,10 @@ class PetWidget(QWidget):
         :return:
         """
         
+        if self._perch.enabled:
+            # Retain clicks/petting without starting a native drag.
+            event.accept()
+            return
         if not self.is_follow_mouse or not (event.buttons() & Qt.LeftButton):
             return
         if not self.mouse_moving:
@@ -707,8 +716,11 @@ class PetWidget(QWidget):
             self._desktop_presence.set_click_through(False)
 
     def _return_to_desktop_corner(self):
-        """One-shot recall, not a permanent dock or an animation reset."""
+        """One-shot recall, or re-pin the current fixed perch."""
         if self.is_follow_mouse or settings.draging:
+            return
+        if self._perch.enabled:
+            self._perch.pin()
             return
         screen = (QApplication.screenAt(self.frameGeometry().center())
                   or self.screen() or QApplication.primaryScreen())
@@ -724,6 +736,62 @@ class PetWidget(QWidget):
         self.floor_pos = area.y() + area.height() - self.height()
         self.move(bottom_right_position(area, self.size()))
 
+    def _perch_work_area(self):
+        # Look up a live QScreen on every infrequent pin; a removed screen
+        # may have invalidated its previous QScreen wrapper.
+        screen = next((s for s in QApplication.screens()
+                       if s.name() == self._perch_screen_name), None)
+        if screen is None:
+            screen = QApplication.primaryScreen()
+        if screen is None:
+            return None
+        area = screen.availableGeometry()
+        self.current_screen = area
+        settings.current_screen = screen
+        self.screen_geo = area
+        self.screen_width, self.screen_height = area.width(), area.height()
+        self.floor_pos = area.y() + area.height() - self.height()
+        return area
+
+    def _sync_perch_action(self):
+        if self._perch_action is not None:
+            self._perch_action.setText(
+                self.tr("退出固定栖息") if self._perch.enabled
+                else self.tr("固定栖息于屏幕右下角"))
+
+    def _toggle_perch(self):
+        if self.is_follow_mouse or settings.draging:
+            return
+        enabled = not self._perch.enabled
+        if enabled:
+            screen = (QApplication.screenAt(self.frameGeometry().center())
+                      or self.screen() or QApplication.primaryScreen())
+            if screen is None:
+                return
+            self._perch_screen_name = screen.name()
+            # Stop a pending fall without replacing the native frame workers.
+            settings.onfloor = 1
+            settings.prefall = 0
+            settings.dragspeedx = settings.dragspeedy = 0
+        self._perch.set_enabled(enabled)
+        self._perch_base.setVisible(enabled)
+        self.reset_size()
+        self._configure_character_motion()
+        self._perch.pin()
+        self._sync_perch_action()
+
+    def _position_compact_assistant(self):
+        assistant = getattr(self, "_pet_assistant", None)
+        if assistant is None or not assistant.compact_mode or not assistant.isVisible():
+            return
+        screen = (QApplication.screenAt(self.frameGeometry().center())
+                  or self.screen() or QApplication.primaryScreen())
+        if screen is None:
+            return
+        pos = compact_chat_position(screen.availableGeometry(),
+                                    self.frameGeometry(), assistant.frameSize())
+        if assistant.pos() != pos:
+            assistant.move(pos)
 
     def _init_ui(self):
         # The Character ----------------------------------------------------------------------------
@@ -809,6 +877,14 @@ class PetWidget(QWidget):
         image_hbox.addStretch()
 
         self.petlayout.addLayout(image_hbox, Qt.AlignBottom | Qt.AlignHCenter)
+        self._perch_base = QFrame(self)
+        self._perch_base.setObjectName("desktopPerchBase")
+        self._perch_base.setFixedSize(96, 8)
+        self._perch_base.setStyleSheet(
+            "QFrame#desktopPerchBase { background: rgba(93, 114, 139, 170); "
+            "border: 1px solid rgba(230, 240, 250, 180); border-radius: 4px; }")
+        self.petlayout.addWidget(self._perch_base, 0, Qt.AlignHCenter)
+        self._perch_base.hide()
         self.petlayout.setAlignment(Qt.AlignBottom | Qt.AlignHCenter)
         self.petlayout.setContentsMargins(0,0,0,0)
         self.layout.addLayout(self.petlayout, Qt.AlignBottom | Qt.AlignHCenter)
@@ -1101,8 +1177,13 @@ class PetWidget(QWidget):
         self._click_through_action.setCheckable(True)
         self._sync_presence_action(self._desktop_presence.enabled)
         self._click_through_action.triggered.connect(self._toggle_desktop_click_through)
+        self._perch_action = Action(QIcon(), self.tr("固定栖息于屏幕右下角"),
+                                    triggered=self._toggle_perch)
+        self._sync_perch_action()
         self.StatMenu.addActions([
+            Action(FIF.EDIT, self.tr("与角色快速聊天"), triggered=self._show_quick_chat),
             self._click_through_action,
+            self._perch_action,
             Action(QIcon(), self.tr("回到桌面右下角"), triggered=self._return_to_desktop_corner),
         ])
         self.StatMenu.addSeparator()
@@ -1122,7 +1203,13 @@ class PetWidget(QWidget):
 
 
     def _show_pet_assistant(self):
-        """Open the optional assistant without interrupting pet animations."""
+        self._open_pet_assistant(compact=False)
+
+    def _show_quick_chat(self):
+        self._open_pet_assistant(compact=True)
+
+    def _open_pet_assistant(self, compact=False):
+        """Both views share one dialogue, history, model and worker lifecycle."""
         from DyberPet.assistant.ui import PetAssistantDialog
         from pathlib import Path
         if not hasattr(self, "_pet_assistant") or self._pet_assistant is None:
@@ -1143,9 +1230,13 @@ class PetWidget(QWidget):
         self._sync_assistant_actions()
         self._set_character_motion_enabled(
             self._pet_assistant.motion_enabled.isChecked())
+        self._pet_assistant.set_compact_mode(compact)
         self._pet_assistant.show()
+        self._position_compact_assistant()
         self._pet_assistant.raise_()
         self._pet_assistant.activateWindow()
+        if self._pet_assistant.compact_mode:
+            self._pet_assistant.message.setFocus()
 
     def _sync_assistant_actions(self):
         try:
@@ -1358,6 +1449,7 @@ class PetWidget(QWidget):
         self.workers['Scheduler'].send_greeting()
         # Compensate items if any
         self._setup_compensate()
+        self._perch.pin()
         # Due to Qt internal behavior, sometimes has to manually correct the position back
         pos_x, pos_y = self.pos().x(), self.pos().y()
         QTimer.singleShot(10, lambda: self.move(pos_x, pos_y))
@@ -1534,9 +1626,13 @@ class PetWidget(QWidget):
         canvas = getattr(self, "_sprite_canvas", None)
         canvas_w = canvas.width if canvas is not None and canvas.enabled else self.pet_conf.width
         canvas_h = canvas.height if canvas is not None and canvas.enabled else self.pet_conf.height
+        base_extra = 0
+        if self._perch.enabled:
+            base_extra = self._perch_base.height() + max(0, self.petlayout.spacing())
         self.setFixedSize( int(max(self.tomato_time.width()+statbar_h,canvas_w*settings.tunable_scale)),
-                           int(2*statbar_h+canvas_h*settings.tunable_scale)
+                           int(2*statbar_h+canvas_h*settings.tunable_scale) + base_extra
                          )
+        self._perch_base.setFixedWidth(min(96, max(1, self.width()-12)))
 
         #self.label.setFixedWidth(self.width())
 
@@ -1557,6 +1653,8 @@ class PetWidget(QWidget):
 
         if setImg:
             self.set_img()
+        self._perch.pin()
+        self._position_compact_assistant()
 
     def set_img(self): #, img: QImage) -> None:
         """
@@ -1564,8 +1662,8 @@ class PetWidget(QWidget):
         :param img: 图片
         :return:
         """
-        #print(settings.previous_anchor, settings.current_anchor)
-        if settings.previous_anchor != settings.current_anchor:
+        # A docked sprite retains its fixed position through native action frames.
+        if not self._perch.enabled and settings.previous_anchor != settings.current_anchor:
             self.move(self.pos().x()-settings.previous_anchor[0]+settings.current_anchor[0],
                       self.pos().y()-settings.previous_anchor[1]+settings.current_anchor[1])
 
@@ -2158,7 +2256,7 @@ class PetWidget(QWidget):
         was_hover = getattr(self, "_motion_style", GROUND).kind == "hover"
         self._motion_enabled = enabled
         self._configure_character_motion()
-        if was_hover and not enabled and settings.onfloor != 0:
+        if was_hover and not enabled and settings.onfloor != 0 and not self._perch.enabled:
             self.move(self.pos().x(), int(self.floor_pos +
                                          settings.current_anchor[1]))
 
@@ -2168,7 +2266,7 @@ class PetWidget(QWidget):
         self._hover_offset = 0
         self._motion_style = (style_for(self.curr_pet_name)
                               if getattr(self, "_motion_enabled", True) else GROUND)
-        if self._motion_style.kind == "hover":
+        if self._motion_style.kind == "hover" and not self._perch.enabled:
             # Only positioning changes. Real hover sprites/gesture clips must
             # be supplied separately by a licensed character role.
             lift = self._motion_style.ground_lift(settings.tunable_scale)
@@ -2181,7 +2279,7 @@ class PetWidget(QWidget):
             self._motion_timer.start()
 
     def _hover_motion_tick(self):
-        if (self._motion_style.kind != "hover" or self.is_follow_mouse
+        if (self._perch.enabled or self._motion_style.kind != "hover" or self.is_follow_mouse
                 or settings.draging or settings.onfloor == 0
                 or not self.isVisible()):
             return
@@ -2210,6 +2308,8 @@ class PetWidget(QWidget):
         self._move_customized(plus_x, plus_y)
 
     def _move_customized(self, plus_x, plus_y):
+        if self._perch.enabled:
+            return
 
         #print(act_list)
         #direction, frame_move = str(act_list[0]), float(act_list[1])
