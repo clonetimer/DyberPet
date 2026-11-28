@@ -1,4 +1,4 @@
-"""Real PortAudio capture through the ALSA host API using an ALSA null PCM."""
+"""Real product capture through the exact test-configured ALSA null PCM."""
 import os
 import sys
 import threading
@@ -14,30 +14,30 @@ class AlsaProbeIntegrationTests(unittest.TestCase):
             self.skipTest("explicit ALSA integration environment is not enabled")
         import sounddevice as sd
 
+        self.assertTrue(os.environ.get("ALSA_CONFIG_PATH"), "An isolated PCM configuration is required")
         hosts = sd.query_hostapis()
         devices = sd.query_devices()
-        candidates = []
-        for device in devices:
-            if not isinstance(device, dict) or device.get("max_input_channels", 0) < 1:
-                continue
-            host_index = device.get("hostapi")
-            if not isinstance(host_index, int) or not 0 <= host_index < len(hosts):
-                continue
-            host_name = str(hosts[host_index].get("name", ""))
-            if "alsa" in host_name.lower():
-                candidates.append((str(device.get("name", "")), host_name))
-        self.assertTrue(candidates, "PortAudio does not expose an ALSA input PCM")
-        preferred = next((item for item in candidates if item[0] == "default"), candidates[0])
-        name, host_api = preferred
+        print("PortAudio version:", sd.get_portaudio_version())
+        print("PortAudio hosts:", hosts)
+        print("PortAudio devices:", devices)
+        alsa_hosts = [(index, host) for index, host in enumerate(hosts)
+                      if str(host.get("name", "")).lower() == "alsa"]
+        self.assertEqual(len(alsa_hosts), 1, "Expected exactly one ALSA Host API")
+        host_index, host = alsa_hosts[0]
+        matches = [device for device in devices
+                   if device.get("hostapi") == host_index
+                   and device.get("name") == "default"
+                   and device.get("max_input_channels", 0) >= 1]
+        self.assertEqual(len(matches), 1, "Expected the configured null-backed default PCM")
         result = probe_microphone(
             threading.Event(),
-            microphone={"name": name, "host_api": host_api},
+            microphone={"name": "default", "host_api": str(host["name"])},
             duration_seconds=0.25,
         )
         self.assertIsNotNone(result)
-        self.assertGreaterEqual(result.frames, int(result.sample_rate * 0.25))
-        self.assertGreaterEqual(result.peak, 0)
-        self.assertGreaterEqual(result.rms, 0)
+        self.assertEqual(result.frames, int(result.sample_rate * 0.25))
+        self.assertEqual(result.peak, 0, "The null source must not be a physical microphone")
+        self.assertEqual(result.rms, 0)
 
 
 if __name__ == "__main__":

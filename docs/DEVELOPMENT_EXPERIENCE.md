@@ -529,3 +529,9 @@
 - **改了什么：** CI 显式安装系统 PortAudio 与 ALSA 插件，向测试进程注入临时 `ALSA_CONFIG_PATH`（default PCM type pulse）及确切 `PULSE_SOURCE`。测试检查 PortAudio ALSA default PCM，执行原产品采集函数，并在真实录音期间通过服务端 source-output 验证 PID 与目标 source index。PulseAudio 和 PipeWire Pulse 兼容层分别运行，不跳过、不任意回退。
 - **为什么：** 音频服务端与客户端 Host API 是不同层；ALSA pulse PCM 是有效的客户端路径。参考 https://wiki.freedesktop.org/Software/PulseAudio/Documentation/User/PerfectSetup/ 。不修改生产采集逻辑，不覆盖用户系统配置。
 - **验证边界：** 新 head 的 Linux CI 尚待验证；只有真实采集、服务端路由与完整 X11 源码/冻结包检查都通过才判定 CI 完成。实体麦克风、扬声器和真人体验仍需实机验收。不再将虚拟服务端验证标成物理声卡或原生 PulseAudio Host API 认证。
+
+## 70. R1-A：ALSA 枚举依赖完整系统定义与明确 PCM
+
+- **证据：** `223d186` 的 Linux job 140951030120 已通过真实 PulseAudio 采集（1/1，2.372 s），随后独立 ALSA 枚举失败，未进入产品采集。
+- **改动：** ALSA 测试进程配置包含系统 ALSA 定义、内联 null slave 和可枚举 hint，明确选择 ALSA default PCM；检查真实采集帧数和零电平，打印枚举日志，设置 45 秒超时。
+- **边界：** 这是独立虚拟 PCM 检查，不宣称实机麦克风；新 head CI 待验，不扩大音频研发范围。R1-B 在独立叠加分支推进，避免继续阻塞用户可见功能。

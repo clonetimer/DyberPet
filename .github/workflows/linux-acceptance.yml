@@ -137,13 +137,23 @@ jobs:
       - name: Verify actual PortAudio capture through ALSA null PCM
         shell: bash
         run: |
+          # Keep the distribution ALSA definitions and expose a named null-backed PCM.
           cat > "$RUNNER_TEMP/dyberpet-asound.conf" <<'ALSA'
+          </usr/share/alsa/alsa.conf>
           pcm.!default {
             type plug
-            slave.pcm "null"
+            slave.pcm {
+              type null
+            }
+            hint {
+              show on
+              description "DyberPet isolated ALSA null capture"
+            }
           }
           ALSA
-          ALSA_CONFIG_PATH="$RUNNER_TEMP/dyberpet-asound.conf"             DYBERPET_ALSA_INTEGRATION=1             python -m unittest discover -s tests -p "test_assistant_alsa_probe_integration.py" -v
+          timeout 45s env ALSA_CONFIG_PATH="$RUNNER_TEMP/dyberpet-asound.conf" \
+            DYBERPET_ALSA_INTEGRATION=1 \
+            python -m unittest discover -s tests -p "test_assistant_alsa_probe_integration.py" -v
       - name: Verify PortAudio capture through PipeWire PulseAudio compatibility server
         shell: bash
         run: |
