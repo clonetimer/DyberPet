@@ -8,16 +8,16 @@ R1-A 至 R1-G3 包含本地 AI 助手、多模型角色路由、单次屏幕分�
 
 ## 2. 性能验收证据
 
-基线源码提交：`1c74ba86b0070c5db2a5472aab0b9aa6c63e4c91`。
+H2 验收 head：`e63f888f8cfd19762041c92f0cb9a197b4970f96`；Windows/Linux 候选包的 `BUILD_INFO.json` 均记录 PR merge build commit `aeb0d9125a152ce69f4dd85ae55d9b925cd4d655`。
 
 | 指标 | Windows Qt（60 秒） | Linux X11（90 秒） | 初始预算 |
 |---|---:|---:|---:|
-| CPU 单核占用 | 1.46% | 1.70% | ≤90% |
-| RSS 增长 | +0.19 MiB | +0.28 MiB | ≤128 MiB |
-| 小队 tick p95 | 0.192 ms | 0.248 ms | ≤20 ms |
-| 陪伴帧绘制 p95 | 0.066 ms | 0.080 ms | ≤40 ms |
-| 房间绘制 p95 | 1.033 ms | 0.964 ms | ≤60 ms |
-| UI 定时延迟 p95 | 28.752 ms | 1.328 ms | ≤250 ms |
+| CPU 单核占用 | 1.80% | 1.48% | ≤90% |
+| RSS 增长 | +0.30 MiB | +0.27 MiB | ≤128 MiB |
+| 小队 tick p95 | 0.257 ms | 0.204 ms | ≤20 ms |
+| 陪伴帧绘制 p95 | 0.079 ms | 0.068 ms | ≤40 ms |
+| 房间绘制 p95 | 1.260 ms | 0.849 ms | ≤60 ms |
+| UI 定时延迟 p95 | 29.155 ms | 0.804 ms | ≤250 ms |
 | 完成的伙伴互动 | 3 | 4 | ≥2 |
 | 房间开关循环 | 3 | 3 | 3 |
 
@@ -25,21 +25,23 @@ R1-A 至 R1-G3 包含本地 AI 助手、多模型角色路由、单次屏幕分�
 
 ## 3. 自动化运行与候选包
 
-- Desktop pet assistant：run `46160924592`，矩阵单测、Qt GUI 与 Windows soak 全部通过。
-- Windows portable candidate：run `46160924596`，EXE 构建与 smoke 通过。
-- Linux X11 acceptance and portable candidate：run `46160924606`，真实 Qt/X11、90秒 soak、冻结可执行文件与归档均通过。
+- Desktop pet assistant：run `46162534203`，矩阵单测、Qt GUI 与 Windows soak 全部通过。
+- Windows portable candidate：run `46162129745`，EXE 构建、文档随包与 smoke 通过。
+- Linux X11 acceptance and portable candidate：run `46162534155`，真实 Qt/X11、90秒 soak、文档随包、冻结可执行文件与归档均通过。
+- Doro standalone Live2D：run `46162534161`，安全回归通过。
 
-临时 GitHub Actions 工件（有效期有限）：
+临时 GitHub Actions 工件（有效期有限；以下为包含中文指南的 H2 验收快照）：
 
-- [Windows 便携包（108 MB）](https://github.com/clonetimer/DyberPet/actions/runs/46160924596/artifacts/15269133818)
-- [Linux x86_64 便携包（约 114 MB）](https://github.com/clonetimer/DyberPet/actions/runs/46160924606/artifacts/15269546479)
-- [Windows 性能报告 JSON](https://github.com/clonetimer/DyberPet/actions/runs/46160924592/artifacts/15269388606)
-- [Linux 性能报告 JSON](https://github.com/clonetimer/DyberPet/actions/runs/46160924606/artifacts/15269507456)
-- [真实房间窗口截图（X11）](https://github.com/clonetimer/DyberPet/actions/runs/46160924606/artifacts/15269976220)
-- [真实伙伴互动截图（X11）](https://github.com/clonetimer/DyberPet/actions/runs/46160924606/artifacts/15269463105)
+- [Windows 便携包（约 108 MB，含 R1_USER_GUIDE_ZH.md）](https://github.com/clonetimer/DyberPet/actions/runs/46162129745/artifacts/15269908494)
+- [Linux x86_64 便携包（约 114 MB，含 R1_USER_GUIDE_ZH.md）](https://github.com/clonetimer/DyberPet/actions/runs/46162534155/artifacts/15270582261)
+- [Windows 性能报告 JSON](https://github.com/clonetimer/DyberPet/actions/runs/46162534203/artifacts/15270218470)
+- [Linux 性能报告 JSON](https://github.com/clonetimer/DyberPet/actions/runs/46162534155/artifacts/15270347031)
+- [真实房间窗口截图（X11）](https://github.com/clonetimer/DyberPet/actions/runs/46162534155/artifacts/15269742973)
+- [真实伙伴互动截图（X11）](https://github.com/clonetimer/DyberPet/actions/runs/46162534155/artifacts/15269633234)
 
-构建脚本同时在候选包根目录提供 `BUILD_INFO.json`（Linux）或相应构建元信息（Windows）。请以包内记录的 source commit 为准，不要把工件名或 PR 编号当作版本号。
+后续重新构建的工件可能具有新的 run/artifact ID；请以最新 PR 工作流和包内 `BUILD_INFO.json` 的 source commit 为准，不要把工件名或 PR 编号当作版本号。
 
+构建脚本同时在候选包根目录提供 `BUILD_INFO.json`。
 ## 4. 明确未完成的实机验收
 
 1. 用户真实 Windows 桌面、多显示器、不同 DPI、任务栏位置、休眠/唤醒。

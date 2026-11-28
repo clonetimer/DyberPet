@@ -179,15 +179,15 @@ H1 首轮 Windows soak 暴露的是测试清理顺序错误：owner QWidget 删�
 
 | 指标 | Windows Qt 60s | Linux X11 90s | 门槛 |
 |---|---:|---:|---:|
-| CPU 单核占用 | 1.46% | 1.70% | ≤90% |
-| RSS 增长 | +0.19 MiB | +0.28 MiB | ≤128 MiB |
-| group tick p95 | 0.192 ms | 0.248 ms | ≤20 ms |
-| companion draw p95 | 0.066 ms | 0.080 ms | ≤40 ms |
-| room paint p95 | 1.033 ms | 0.964 ms | ≤60 ms |
-| UI timer lag p95 | 28.752 ms | 1.328 ms | ≤250 ms |
+| CPU 单核占用 | 1.80% | 1.48% | ≤90% |
+| RSS 增长 | +0.30 MiB | +0.27 MiB | ≤128 MiB |
+| group tick p95 | 0.257 ms | 0.204 ms | ≤20 ms |
+| companion draw p95 | 0.079 ms | 0.068 ms | ≤40 ms |
+| room paint p95 | 1.260 ms | 0.849 ms | ≤60 ms |
+| UI timer lag p95 | 29.155 ms | 0.804 ms | ≤250 ms |
 
-Windows run 46160924592、Linux run 46160924606；两份 JSON 工件分别为 15269388606/15269507456。两平台完成 3 次房间开关；Windows 完成 3 次、Linux 4 次伙伴互动。此性能数据只代表 GitHub CI 虚拟机与 Kitty/ChrisKitty/临时第三角色的默认动作样本，不能替代用户真实 GPU、多屏、1000+帧角色和过夜测试。
+Windows run 46162534203、Linux run 46162534155；两份 JSON 工件分别为 15270218470/15270347031。两平台完成 3 次房间开关；Windows 完成 3 次、Linux 4 次伙伴互动。此性能数据只代表 GitHub CI 虚拟机与 Kitty/ChrisKitty/临时第三角色的默认动作样本，不能替代用户真实 GPU、多屏、1000+帧角色和过夜测试。
 
 ### R1-H2 用户文档与候选包
 
-新增 `docs/r1-user-guide-zh.md` 和 `docs/r1-release-candidate.md`，Windows/Linux 两个便携包均将其复制为 `R1_USER_GUIDE_ZH.md` 与 `R1_RELEASE_CANDIDATE.md`。用户指南覆盖安装、角色导入、多角色、装扮、房间、互动、本地模型、截图隐私、桌面授权和数据升级；候选说明列出性能证据、工件、限制和主干依赖状态。文档打包回归接入 Windows/Linux 构建。H2 新 head CI 待验；主干仍为 7d9a740，未自行合并/打 tag。
+新增 `docs/r1-user-guide-zh.md` 和 `docs/r1-release-candidate.md`，Windows/Linux 两个便携包均将其复制为 `R1_USER_GUIDE_ZH.md` 与 `R1_RELEASE_CANDIDATE.md`。用户指南覆盖安装、角色导入、多角色、装扮、房间、互动、本地模型、截图隐私、桌面授权和数据升级；候选说明列出性能证据、工件、限制和主干依赖状态。文档打包回归接入 Windows/Linux 构建。H2 head e63f888 的 Windows、Linux、助手与 Live2D 四条工作流全部 PASS；主干仍为 7d9a740，未自行合并/打 tag。
