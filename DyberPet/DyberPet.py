@@ -1274,6 +1274,7 @@ class PetWidget(QWidget):
             Action(FIF.EDIT, self.tr("与角色快速聊天"), triggered=self._show_quick_chat),
             Action(QIcon(), self.tr("角色成长记录"), triggered=self._show_growth_panel),
             Action(QIcon(), self.tr("自主探索与收藏"), triggered=self._show_exploration_panel),
+            Action(QIcon(), self.tr("角色装扮"), triggered=self._show_wardrobe),
             self._click_through_action,
             self._perch_action,
             Action(QIcon(), self.tr("回到桌面右下角"), triggered=self._return_to_desktop_corner),
@@ -1423,6 +1424,26 @@ class PetWidget(QWidget):
 
     def _show_pet_assistant(self):
         self._open_pet_assistant(compact=False)
+
+    def _load_wardrobe_selection(self):
+        from DyberPet.assistant.wardrobe_state import profile_for, empty_outfit, WardrobeError
+        try:
+            self._wardrobe_outfit = profile_for(settings.task_data.taskData,
+                                                self.curr_pet_name)["active"]
+        except (WardrobeError, OSError, ValueError, TypeError):
+            self._wardrobe_outfit = empty_outfit()
+
+    def _show_wardrobe(self):
+        from DyberPet.assistant.wardrobe_ui import WardrobeDialog
+        if self._doro_live2d_active:
+            QMessageBox.information(self, "角色装扮", "独立 Live2D 角色暂不支持逐帧配件。")
+            return
+        role = self.curr_pet_name
+        dialog = WardrobeDialog(lambda: settings.task_data, role,
+                                self._wardrobe_renderer, self)
+        if dialog.exec() and dialog.applied is not None and self.curr_pet_name == role:
+            self._wardrobe_outfit = dialog.applied
+            self.set_img(reposition=False)
 
     def _show_growth_panel(self):
         self.show_growth.emit()
@@ -1580,6 +1601,7 @@ class PetWidget(QWidget):
     '''
     
     def refresh_pet(self):
+        self._load_wardrobe_selection()
         # stop animation thread and start again
         self.stop_thread('Animation')
         self.stop_thread('Interaction')
@@ -1697,6 +1719,10 @@ class PetWidget(QWidget):
         # source PNG canvas sizes vary. Consistent author art is left alone.
         from tools.native_sprite_canvas import NativeSpriteCanvas
         self._sprite_canvas = NativeSpriteCanvas(self.pet_conf)
+        from DyberPet.assistant.wardrobe_render import WardrobeRenderer
+        self._wardrobe_renderer = WardrobeRenderer(Path(basedir) / "res" / "role" / pet_name,
+                                                    self.pet_conf)
+        self._load_wardrobe_selection()
         
         self.margin_value = 0 #0.1 * max(self.pet_conf.width, self.pet_conf.height) # 用于将widgets调整到合适的大小
         # Add customized animation
@@ -1884,23 +1910,28 @@ class PetWidget(QWidget):
         self._perch.pin()
         self._position_compact_assistant()
 
-    def set_img(self): #, img: QImage) -> None:
+    def set_img(self, *, reposition=True): #, img: QImage) -> None:
         """
         为窗体设置图片
         :param img: 图片
         :return:
         """
         # A docked sprite retains its fixed position through native action frames.
-        if not self._perch.enabled and settings.previous_anchor != settings.current_anchor:
+        if (reposition and not getattr(getattr(self, "_perch", None), "enabled", False)
+                and settings.previous_anchor != settings.current_anchor):
             self.move(self.pos().x()-settings.previous_anchor[0]+settings.current_anchor[0],
                       self.pos().y()-settings.previous_anchor[1]+settings.current_anchor[1])
 
+        source = settings.current_img
+        wardrobe = getattr(self, "_wardrobe_renderer", None)
+        painted = (wardrobe.compose(source, getattr(self, "_wardrobe_outfit", None))
+                   if wardrobe is not None else source)
         canvas = getattr(self, "_sprite_canvas", None)
         if canvas is not None and canvas.enabled:
             # This runs on the *actual desktop pet*, not only R43 QA viewer.
             # All source QPixmaps remain unmodified, and the label has a
             # fixed canvas throughout every native action transition.
-            drawn = canvas.render(settings.current_img, settings.tunable_scale)
+            drawn = canvas.render(source, settings.tunable_scale, painted=painted)
             self.label.setFixedSize(drawn.width(), drawn.height())
             self.label.setScaledContents(False)
             self.label.setPixmap(drawn)
@@ -1909,7 +1940,7 @@ class PetWidget(QWidget):
             height_tmp = int(settings.current_img.height()*settings.tunable_scale)
             self.label.setFixedSize(width_tmp, height_tmp)
             self.label.setScaledContents(True)
-            self.label.setPixmap(settings.current_img)
+            self.label.setPixmap(painted)
         # previous scaling soluton
         #self.label.resize(width_tmp, height_tmp)
         #self.label.setPixmap(QPixmap.fromImage(settings.current_img.scaled(width_tmp, height_tmp,

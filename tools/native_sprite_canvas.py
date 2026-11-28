@@ -106,18 +106,24 @@ class NativeSpriteCanvas:
             raise ValueError("Source sprite display exceeds safe canvas size")
         return width, height
 
-    def render(self, source, scale):
-        """Return padded *display* pixmap; retains original pixel data intact."""
+    def render(self, source, scale, *, painted=None):
+        """Pad the display image using the original source's unchanged anchor.
+
+        Optional wardrobe paint must be the same size; native frame identity
+        still determines normalization and the original is never modified.
+        """
         from PySide6.QtCore import Qt
         from PySide6.QtGui import QPainter, QPixmap
+        if painted is None or painted.isNull() or painted.size() != source.size():
+            painted = source
         if not self.enabled or source.isNull():
-            return source
+            return painted
         width, height = self.viewport(scale)
-        key = (source.cacheKey(), width, height)
+        key = (source.cacheKey(), painted.cacheKey(), width, height)
         if key in self._recent:
             self._recent.move_to_end(key)
             return self._recent[key]
-        scaled = source.scaled(
+        scaled = painted.scaled(
             max(1, round(source.width() * scale)),
             max(1, round(source.height() * scale)),
             Qt.AspectRatioMode.KeepAspectRatio,
