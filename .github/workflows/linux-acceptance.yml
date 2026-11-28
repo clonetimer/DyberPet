@@ -55,6 +55,8 @@ on:
       - "DyberPet/assistant/growth.py"
       - "DyberPet/assistant/growth_ui.py"
       - "DyberPet/assistant/exploration.py"
+      - "DyberPet/assistant/autonomy.py"
+      - "tests/test_assistant_autonomy.py"
       - "DyberPet/assistant/exploration_ui.py"
       - "tests/test_assistant_exploration.py"
       - "tests/test_assistant_exploration_qt.py"
@@ -258,6 +260,8 @@ jobs:
           python -m unittest discover -s tests -p "test_assistant_exploration.py" -v
           xvfb-run -a -s "-screen 0 1280x800x24" env QT_QPA_PLATFORM=xcb \
             python -m unittest discover -s tests -p "test_assistant_exploration_qt.py" -v
+      - name: Verify local mood policy and native animation boundary
+        run: python -m unittest discover -s tests -p "test_assistant_autonomy.py" -v
       - name: Start actual character management GUI under X11
         shell: bash
         run: |
