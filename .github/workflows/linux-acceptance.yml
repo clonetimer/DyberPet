@@ -58,6 +58,8 @@ on:
       - "DyberPet/assistant/model_routing.py"
       - "DyberPet/assistant/screen_*.py"
       - "DyberPet/assistant/desktop_actions.py"
+      - "DyberPet/assistant/companion_*.py"
+      - "tests/test_assistant_companion_group_qt.py"
       - "DyberPet/assistant/action_runtime.py"
       - "tests/test_assistant_desktop_actions*.py"
       - "DyberPet/assistant/persona.py"
@@ -310,6 +312,11 @@ jobs:
             python -m unittest discover -s tests -p "test_assistant_desktop_actions_qt.py" -v
           xvfb-run -a -s "-screen 0 1280x800x24" env DYBERPET_DESKTOP_INTEGRATION=1 \
             python -m unittest discover -s tests -p "test_assistant_desktop_actions_integration.py" -v
+      - name: Verify native multi-role companion windows under X11
+        shell: bash
+        run: |
+          xvfb-run -a -s "-screen 0 1280x800x24" env QT_QPA_PLATFORM=xcb \
+            python -m unittest discover -s tests -p "test_assistant_companion_group_qt.py" -v
       - name: Start actual character management GUI under X11
         shell: bash
         run: |
