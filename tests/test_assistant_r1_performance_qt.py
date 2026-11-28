@@ -240,17 +240,17 @@ class R1PerformanceSoakTests(unittest.TestCase):
                 self.assertLessEqual(room_cache_entries, 3)
 
                 room.reject()
-                self.assertFalse(room.canvas._timer.isActive())
-                self.assertFalse(room._social_timer.isActive())
+                room_timers_stopped = (not room.canvas._timer.isActive()
+                                       and not room._social_timer.isActive())
+                self.assertTrue(room_timers_stopped)
                 self.assertEqual(room.canvas.arts, ())
                 self.assertEqual(room.canvas._frames, {})
                 room = None
                 group.clear()
-                self.assertFalse(group._timer.isActive())
+                group_timer_stopped = not group._timer.isActive()
+                self.assertTrue(group_timer_stopped)
                 self.assertEqual(group.windows, {})
-                QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
-                owner.close()
-                owner.deleteLater()
+                group_arts = ()
                 QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
                 wall_seconds = max(0.001, wall_end - wall_start)
@@ -303,7 +303,8 @@ class R1PerformanceSoakTests(unittest.TestCase):
                                      and renderer_cache_entries <= 8
                                      and sprite_cache_entries <= 8
                                      and room_cache_entries <= 3),
-                    "timers_released": (not group._timer.isActive() and room_cycles == 3),
+                    "timers_released": (group_timer_stopped and room_timers_stopped
+                                        and room_cycles == 3),
                 }
                 report = {"schema_version": 1, "metrics": metrics,
                           "thresholds": thresholds, "checks": checks,

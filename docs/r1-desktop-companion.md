@@ -172,3 +172,5 @@ G3 补强：三角色交叉次序采用淡出换位而非相互穿过，连续�
 初始 CI 门槛：CPU 单核占用≤90%；RSS 增长≤128MiB；group tick p95≤20ms；伴随帧绘制 p95≤40ms；房间绘制 p95≤60ms；50ms UI 探针超时 p95≤250ms；两位陪伴解码预算≤96MiB（48MiB/位）、单个渲染缓存≤8、房间角色帧缓存≤3；多次关闭后所有 room/social/group timers 停止且图像引用清空。采集 JSON 工件 R1-H-performance-Linux-X11 / R1-H-performance-Windows-Qt。此为 GitHub 虚拟机性能门禁，不等于用户真实机器基准，也不等于 24小时稳定性证明。用户真机还需 2小时/过夜 soak、DPI/多屏、GPU/高分辨率、真实 1000+ 帧 MOD 和资源释放检查。阈值为初始工程预算，出现真实数据后再调整，不为通过 CI 而放宽。
 
 R1-G3 exact head a1a5bed 五条 CI 全绿，Windows 工件 15268592405、Linux 冻结包 15268687982、房间截图 15268640745、互动截图 15268322729 均已生成。H1 新增跨平台 Qt 测试与报告，Linux X11、Windows Qt GUI、Windows 便携构建及助手矩阵均接入；新 head 未验收。后续 H2 完整 PR 堆栈核对、主干合并由看护侧决定、正式候选版本/安装指南/升级与回滚说明。独立 Live2D 的多角色/房间统一运行时仍非 H1 范围。
+
+H1 首轮 Windows soak 暴露的是测试清理顺序错误：owner QWidget 删除了子 group QTimer 后，测试仍读取 QTimer 状态。已调整为先采集 room/group timer stopped 事实、再删除 owner，并清空测试临时 art 引用。该首轮不作为 H1 PASS；性能阈值须以修正后新 head 的 JSON 报告为准。

@@ -649,3 +649,4 @@
 - **证据：** G1/G2/G3 exact head a1a5bed 五条 CI 全绿；Linux X11 房间/互动真实窗口图、Linux/Windows候选包已生成。代码上主角色+两位陪伴、100ms/150ms/500ms timers、每个渲染 cache 8项、房间帧缓存3项、单陪伴解码预算48MiB。
 - **改动：** 90秒 Linux X11/60秒 Windows Qt soak，真实 Kitty/ChrisKitty 默认帧+临时合成原生第三角色，反复开关房间，完成多个本地关系事件；测 tick/draw/paint/UI p95、CPU/RSS、缓存与 timer teardown，输出机器可读工件。
 - **边界：** CI 虚拟机不是用户 GPU/多屏实测，90秒不是过夜稳定性；初始阈值不得事后放宽，真机2小时/过夜仍待。新增测试在新 head CI 未验。
+- **首轮CI反馈：** Windows 60秒 soak 的所有角色/房间/互动和缓存断言均执行到报告阶段；测试夹具先销毁 owner QWidget，再读取其子 QTimer，造成 PySide wrapper 指向已删除 C++ 对象的测试错误（非产品 timer 泄漏）。修正为先采集并断言 timer 停止，再统一删除 owner；同时在 teardown 前释放本地 group_arts 引用。重跑新 head 后再评价性能阈值。
