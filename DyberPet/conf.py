@@ -13,6 +13,7 @@ from PySide6.QtGui import QImage, QPixmap
 from .utils import get_file_time, find_dir_with_subdir, convert_fv_versions
 
 from DyberPet.assistant.portable import resource_root
+from DyberPet.assistant.growth import atomic_save_task_data
 
 if platform == 'win32':
     basedir = ''
@@ -1237,8 +1238,7 @@ class TaskData:
 
 
     def save_data(self):
-        with open(self.file_path, 'w', encoding='utf-8') as f:
-            json.dump(self.taskData, f, ensure_ascii=False, indent=4)
+        atomic_save_task_data(self.file_path, self.taskData)
 
 
     def checkDate(self):

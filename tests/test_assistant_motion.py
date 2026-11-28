@@ -6,6 +6,7 @@ without starting the heavy full desktop application / pynput listener.
 """
 import ast
 import tempfile
+import types
 import unittest
 from pathlib import Path
 
@@ -152,6 +153,7 @@ class FakePet:
         self._screen_max = [1500, 900]
         self._motion_style = GROUND
         self._motion_enabled = True
+        self._perch = types.SimpleNamespace(enabled=False)
 
     def pos(self):
         return MockPos(*self._xy)
@@ -260,6 +262,20 @@ class ActualNativeHooksTests(unittest.TestCase):
         doro._set_character_motion_enabled(False)
         doro._move_customized(10, 0)
         self.assertEqual(doro.pos().x(), 160)
+
+    def test_fixed_perch_blocks_native_motion_and_restores_on_exit(self):
+        pet = FakePet("派蒙")
+        pet._perch.enabled = True
+        pet._configure_character_motion()
+        self.assertFalse(pet._motion_timer.running)
+        pet._move_customized(10, -20)
+        pet._motion_elapsed.ms = 1200
+        pet._hover_motion_tick()
+        self.assertEqual(pet._xy, [150, 420])
+        pet._perch.enabled = False
+        pet._configure_character_motion()
+        self.assertTrue(pet._motion_timer.running)
+        self.assertEqual(pet.pos().y(), 386)
 
     def test_original_role_switch_restores_ground(self):
         pet = FakePet("派蒙")

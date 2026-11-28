@@ -88,8 +88,13 @@ on:
       - "tools/genshin_library.py"
       - "tools/genshin_role_bindings.py"
       - "tests/test_genshin_role_bindings.py"
+      - "tests/test_assistant_r1_performance_qt.py"
+      - "tools/r1_performance_audit.py"
       - "tools/character_sources.json"
       - "tools/build_windows_portable.ps1"
+      - "docs/r1-user-guide-zh.md"
+      - "docs/r1-release-candidate.md"
+      - "tests/test_r1_release_packaging.py"
       - "requirements-windows-portable.txt"
       - ".github/workflows/windows-portable.yml"
   pull_request:
@@ -174,8 +179,13 @@ on:
       - "tools/genshin_library.py"
       - "tools/genshin_role_bindings.py"
       - "tests/test_genshin_role_bindings.py"
+      - "tests/test_assistant_r1_performance_qt.py"
+      - "tools/r1_performance_audit.py"
       - "tools/character_sources.json"
       - "tools/build_windows_portable.ps1"
+      - "docs/r1-user-guide-zh.md"
+      - "docs/r1-release-candidate.md"
+      - "tests/test_r1_release_packaging.py"
       - "requirements-windows-portable.txt"
       - ".github/workflows/windows-portable.yml"
 
@@ -195,6 +205,8 @@ jobs:
           cache-dependency-path: requirements-windows-portable.txt
       - name: Install pinned desktop and offline voice build dependencies
         run: python -m pip install -r requirements-windows-portable.txt
+      - name: Verify R1 user guide and portable package documentation
+        run: python -m unittest discover -s tests -p "test_r1_release_packaging.py" -v
       - name: Verify stable first-run starter role
         run: python -m unittest discover -s tests -p "test_default_pet_order.py" -v
       - name: Verify offline first-use selection guards

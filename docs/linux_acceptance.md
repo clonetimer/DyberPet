@@ -14,7 +14,7 @@
 
 ## 从 GitHub Actions 工件安装
 
-在 PR #6 的 `Linux X11 acceptance and portable candidate` 工作流中，只有 `linux-frozen-x11-real-executable` 绿色且 `DyberPet-Linux-Personal-x86_64` 工件存在时，才可认为 L0-L3 通过。
+PR #6 为历史 Linux 基线。R1 使用 [综合交付 PR #106](https://github.com/clonetimer/DyberPet/pull/106) 对应提交的 `Linux X11 acceptance and portable candidate` 工作流；只有 `linux-frozen-x11-real-executable` 绿色且 `DyberPet-Linux-Personal-x86_64` 工件存在时，才可认为该提交的 L0-L3 通过。操作入口另见 [R1 中文使用指南](r1-user-guide-zh.md)。
 
 1. 下载工件，得到内层 `DyberPet-Linux-Personal-x86_64.tar.gz`（有些 GitHub Actions 下载会再包一层 ZIP）。
 2. 在个人可写目录（如 `~/Applications`）中运行：

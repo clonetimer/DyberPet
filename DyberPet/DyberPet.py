@@ -28,7 +28,20 @@ from DyberPet.custom_widgets import RoundBarBase, LevelBadge
 from DyberPet.bubbleManager import BubbleManager
 from DyberPet.assistant.character_motion import style_for, GROUND
 from DyberPet.assistant.speech_sync import available_talk_action
+from DyberPet.assistant.interaction_sync import available_interaction_action
 from DyberPet.assistant.preferences import load as load_assistant_preferences
+from DyberPet.assistant.desktop_presence import (
+    DesktopPresence, FixedPerch, FullscreenAvoidance, bottom_right_position,
+    compact_chat_position, set_flag_preserving_window,
+)
+
+from DyberPet.assistant.presentation_policy import windows_fullscreen_on_monitor
+from DyberPet.assistant.growth import FocusGrowthTracker, GrowthError, record_completion
+from DyberPet.assistant.autonomy import PERSONALITIES, decide
+from DyberPet.assistant.autonomy_state import PersistentMood
+from DyberPet.assistant.exploration import ExplorationError, snapshot as exploration_snapshot
+from DyberPet.assistant.companion_group import CompanionGroup, GroupView, MAX_COMPANIONS
+from DyberPet.assistant.companion_assets import CompanionError
 
 # initialize settings
 import DyberPet.settings as settings
@@ -355,6 +368,7 @@ class PetWidget(QWidget):
     setup_notification = Signal(str, str, name='setup_notification')
     setup_bubbleText = Signal(dict, int, int, name="setup_bubbleText")
     close_bubble = Signal(str, name="close_bubble")
+    desktop_presentation_changed = Signal(bool, bool, name="desktop_presentation_changed")
     addItem_toInven = Signal(int, list, name='addItem_toInven')
     fvlvl_changed_main_note = Signal(int, name='fvlvl_changed_main_note')
     fvlvl_changed_main_inve = Signal(int, name='fvlvl_changed_main_inve')
@@ -387,6 +401,9 @@ class PetWidget(QWidget):
     single_pomo_done = Signal(name="single_pomo_done")
     # Status provenance for Doro; original completion signals remain intact.
     task_phase_changed = Signal(str, name="task_phase_changed")
+    growth_feedback = Signal(str)
+    show_growth = Signal()
+    show_exploration = Signal()
 
     refresh_acts = Signal(name='refresh_acts')
 
@@ -400,6 +417,16 @@ class PetWidget(QWidget):
         super(PetWidget, self).__init__(parent) #, flags=Qt.WindowFlags())
         self.pets = settings.pets
         self._doro_live2d_active = False
+        self._growth_tracker = FocusGrowthTracker()
+        self._local_mood = PersistentMood(lambda: settings.task_data)
+        self._mood_status_action = None
+        self._mood_toggle_action = None
+        self._mood_personality_action = None
+        self._mood_proactive_action = None
+        self._mood_warmth_action = None
+        self._autonomy_timer = QTimer(self)
+        self._autonomy_timer.setInterval(5000)
+        self._autonomy_timer.timeout.connect(self._refresh_autonomy)
         if curr_pet_name is None:
             self.curr_pet_name = settings.default_pet
         else:
@@ -408,6 +435,30 @@ class PetWidget(QWidget):
 
         self.image = None
         self.tray = None
+        # Presence is session-only; users must never restart into a locked-out pet.
+        self._desktop_presence = DesktopPresence(
+            self, self._presence_tray_available,
+            lambda: QApplication.platformName().lower() in ("windows", "xcb"))
+        self._desktop_presence.changed.connect(self._sync_presence_action)
+        self._click_through_action = None
+        self._perch_action = None
+        self._perch_screen_name = None
+        self._perch = FixedPerch(self, self._perch_work_area)
+        self._minimal_desktop = False
+        self._quiet_desktop = False
+        self._minimal_action = None
+        self._quiet_action = None
+        self._fullscreen_action = None
+        self._fullscreen = FullscreenAvoidance(
+            self, self._detect_fullscreen, self._native_sprite_eligible)
+        self._fullscreen.changed.connect(self._emit_presentation)
+        self._companion_group = CompanionGroup(
+            self, Path(basedir)/"res"/"role", self._companion_names,
+            self._companion_data, self._companion_view)
+        self._companion_group.promote_requested.connect(self._promote_companion)
+        self._companion_group.warning.connect(self._companion_warning)
+        self._room_dialog = None
+        self._companion_group.changed.connect(self._close_companion_room)
 
         # 鼠标拖拽初始属性
         self.is_follow_mouse = False
@@ -475,6 +526,7 @@ class PetWidget(QWidget):
 
     def moveEvent(self, event):
         self.move_sig.emit(self.pos().x()+self.width()//2, self.pos().y()+self.height())
+        self._position_compact_assistant()
 
     def enterEvent(self, event):
         # Change the cursor when it enters the window
@@ -527,6 +579,10 @@ class PetWidget(QWidget):
         :return:
         """
         
+        if self._perch.enabled:
+            # Retain clicks/petting without starting a native drag.
+            event.accept()
+            return
         if not self.is_follow_mouse or not (event.buttons() & Qt.LeftButton):
             return
         if not self.mouse_moving:
@@ -661,23 +717,179 @@ class PetWidget(QWidget):
         self.mouse_drag_pos = self.pos()
 
     def ontop_update(self):
-        if settings.on_top_hint:
-            if platform == 'win32':
-                self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.SubWindow | Qt.NoDropShadowWindowHint)
-            else:
-                # SubWindow not work in MacOS
-                self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.NoDropShadowWindowHint)
-        else:
-            if platform == 'win32':
-                self.setWindowFlags(Qt.FramelessWindowHint | Qt.SubWindow | Qt.NoDropShadowWindowHint)
-            else:
-                # SubWindow not work in MacOS
-                self.setWindowFlags(Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint)
-                
+        # Changing only the top-most flag preserves input transparency and
+        # must not reveal a deliberately hidden window (e.g. alternate engine).
+        set_flag_preserving_window(self, Qt.WindowStaysOnTopHint,
+                                   bool(settings.on_top_hint))
         self.setAutoFillBackground(False)
         self.setAttribute(Qt.WA_TranslucentBackground, True)
-        self.show()
+        if getattr(self,"_companion_group",None) is not None:
+            self._companion_group.tick()
 
+    def _presence_tray_available(self):
+        return bool(self.tray is not None and self.tray.isVisible()
+                    and QSystemTrayIcon.isSystemTrayAvailable())
+
+    def _sync_presence_action(self, enabled):
+        if self._click_through_action is not None:
+            self._click_through_action.setChecked(enabled)
+            # RoundMenu uses a plain list delegate, so make the state visible
+            # even on themes that do not draw QAction check marks.
+            self._click_through_action.setText(
+                self.tr("关闭鼠标穿透（恢复互动）") if enabled
+                else self.tr("开启鼠标穿透（托盘恢复）"))
+        if getattr(self,"_companion_group",None) is not None:
+            self._companion_group.tick()
+
+    def _toggle_desktop_click_through(self, checked):
+        if checked and (self.is_follow_mouse or settings.draging):
+            self._sync_presence_action(self._desktop_presence.enabled)
+            return
+        accepted = self._desktop_presence.set_click_through(checked)
+        self._sync_presence_action(self._desktop_presence.enabled)
+        if checked and not accepted:
+            QMessageBox.information(
+                self, self.tr("桌面陪伴"),
+                self.tr("鼠标穿透需要 Windows/X11 和可用的系统托盘，以便恢复互动。"))
+
+    def _presence_tray_activated(self, reason):
+        if reason == QSystemTrayIcon.DoubleClick:
+            if self._desktop_presence.enabled:
+                self._desktop_presence.set_click_through(False)
+            if self._fullscreen.hidden_by_us:
+                self._fullscreen.set_enabled(False)
+                self._sync_presentation_actions()
+
+    def _return_to_desktop_corner(self):
+        """One-shot recall, or re-pin the current fixed perch."""
+        if self.is_follow_mouse or settings.draging:
+            return
+        if self._perch.enabled:
+            self._perch.pin()
+            return
+        screen = (QApplication.screenAt(self.frameGeometry().center())
+                  or self.screen() or QApplication.primaryScreen())
+        if screen is None:
+            return
+        area = screen.availableGeometry()
+        if area.isEmpty():
+            return
+        self.current_screen = area
+        settings.current_screen = screen
+        self.screen_geo = area
+        self.screen_width, self.screen_height = area.width(), area.height()
+        self.floor_pos = area.y() + area.height() - self.height()
+        self.move(bottom_right_position(area, self.size()))
+
+    def _perch_work_area(self):
+        # Look up a live QScreen on every infrequent pin; a removed screen
+        # may have invalidated its previous QScreen wrapper.
+        screen = next((s for s in QApplication.screens()
+                       if s.name() == self._perch_screen_name), None)
+        if screen is None:
+            screen = QApplication.primaryScreen()
+        if screen is None:
+            return None
+        area = screen.availableGeometry()
+        self.current_screen = area
+        settings.current_screen = screen
+        self.screen_geo = area
+        self.screen_width, self.screen_height = area.width(), area.height()
+        self.floor_pos = area.y() + area.height() - self.height()
+        return area
+
+    def _sync_perch_action(self):
+        if self._perch_action is not None:
+            self._perch_action.setText(
+                self.tr("退出固定栖息") if self._perch.enabled
+                else self.tr("固定栖息于屏幕右下角"))
+
+    def _toggle_perch(self):
+        if self.is_follow_mouse or settings.draging:
+            return
+        enabled = not self._perch.enabled
+        if enabled:
+            screen = (QApplication.screenAt(self.frameGeometry().center())
+                      or self.screen() or QApplication.primaryScreen())
+            if screen is None:
+                return
+            self._perch_screen_name = screen.name()
+            # Stop a pending fall without replacing the native frame workers.
+            settings.onfloor = 1
+            settings.prefall = 0
+            settings.dragspeedx = settings.dragspeedy = 0
+        self._perch.set_enabled(enabled)
+        self._perch_base.setVisible(enabled and not self._minimal_desktop)
+        self.reset_size()
+        self._configure_character_motion()
+        self._perch.pin()
+        self._sync_perch_action()
+
+    def _native_sprite_eligible(self):
+        return not self._doro_live2d_active
+
+    def _detect_fullscreen(self):
+        assistant = getattr(self, "_pet_assistant", None)
+        # Do not hide a parent while a user is interacting with its assistant.
+        if assistant is not None and assistant.isVisible():
+            return False
+        return (self._presence_tray_available()
+                and not self.is_follow_mouse and not settings.draging
+                and windows_fullscreen_on_monitor(int(self.winId())))
+
+    def _emit_presentation(self, *_args):
+        self.desktop_presentation_changed.emit(
+            self._quiet_desktop, self._fullscreen.hidden_by_us)
+        if getattr(self,"_companion_group",None) is not None:
+            self._companion_group.tick()
+
+    def _sync_presentation_actions(self):
+        for action, enabled, on, off in (
+                (self._minimal_action, self._minimal_desktop,
+                 "开启极简桌面", "退出极简桌面"),
+                (self._quiet_action, self._quiet_desktop,
+                 "开启安静陪伴", "退出安静陪伴"),
+                (self._fullscreen_action, self._fullscreen.enabled,
+                 "开启全屏避让（Windows）", "关闭全屏避让")):
+            if action is not None:
+                action.setText(self.tr(off if enabled else on))
+
+    def _toggle_minimal_desktop(self):
+        if self.is_follow_mouse or settings.draging:
+            return
+        self._minimal_desktop = not self._minimal_desktop
+        self.status_frame.setVisible(not self._minimal_desktop)
+        self._perch_base.setVisible(self._perch.enabled and not self._minimal_desktop)
+        self.reset_size()
+        self._sync_presentation_actions()
+        self._companion_group.rearrange()
+
+    def _toggle_quiet_desktop(self):
+        self._quiet_desktop = not self._quiet_desktop
+        self._emit_presentation()
+        self._sync_presentation_actions()
+
+    def _toggle_fullscreen_avoidance(self):
+        enabled = not self._fullscreen.enabled
+        if enabled and (platform != "win32" or not self._presence_tray_available()):
+            QMessageBox.information(self, self.tr("全屏避让"),
+                                    self.tr("当前仅 Windows 原生桌宠且系统托盘可用时支持。"))
+            return
+        self._fullscreen.set_enabled(enabled)
+        self._sync_presentation_actions()
+
+    def _position_compact_assistant(self):
+        assistant = getattr(self, "_pet_assistant", None)
+        if assistant is None or not assistant.compact_mode or not assistant.isVisible():
+            return
+        screen = (QApplication.screenAt(self.frameGeometry().center())
+                  or self.screen() or QApplication.primaryScreen())
+        if screen is None:
+            return
+        pos = compact_chat_position(screen.availableGeometry(),
+                                    self.frameGeometry(), assistant.frameSize())
+        if assistant.pos() != pos:
+            assistant.move(pos)
 
     def _init_ui(self):
         # The Character ----------------------------------------------------------------------------
@@ -763,6 +975,14 @@ class PetWidget(QWidget):
         image_hbox.addStretch()
 
         self.petlayout.addLayout(image_hbox, Qt.AlignBottom | Qt.AlignHCenter)
+        self._perch_base = QFrame(self)
+        self._perch_base.setObjectName("desktopPerchBase")
+        self._perch_base.setFixedSize(96, 8)
+        self._perch_base.setStyleSheet(
+            "QFrame#desktopPerchBase { background: rgba(93, 114, 139, 170); "
+            "border: 1px solid rgba(230, 240, 250, 180); border-radius: 4px; }")
+        self.petlayout.addWidget(self._perch_base, 0, Qt.AlignHCenter)
+        self._perch_base.hide()
         self.petlayout.setAlignment(Qt.AlignBottom | Qt.AlignHCenter)
         self.petlayout.setContentsMargins(0,0,0,0)
         self.layout.addLayout(self.petlayout, Qt.AlignBottom | Qt.AlignHCenter)
@@ -1051,6 +1271,59 @@ class PetWidget(QWidget):
         ])
         self.StatMenu.addSeparator()
 
+        self._click_through_action = Action(QIcon(), self.tr("开启鼠标穿透（托盘恢复）"))
+        self._click_through_action.setCheckable(True)
+        self._sync_presence_action(self._desktop_presence.enabled)
+        self._click_through_action.triggered.connect(self._toggle_desktop_click_through)
+        self._perch_action = Action(QIcon(), self.tr("固定栖息于屏幕右下角"),
+                                    triggered=self._toggle_perch)
+        self._sync_perch_action()
+        self._minimal_action = Action(QIcon(), self.tr("开启极简桌面"),
+                                      triggered=self._toggle_minimal_desktop)
+        self._quiet_action = Action(QIcon(), self.tr("开启安静陪伴"),
+                                    triggered=self._toggle_quiet_desktop)
+        self._fullscreen_action = Action(QIcon(), self.tr("开启全屏避让（Windows）"),
+                                         triggered=self._toggle_fullscreen_avoidance)
+        self._fullscreen_action.setEnabled(platform == "win32")
+        self._sync_presentation_actions()
+        self.StatMenu.addActions([
+            Action(FIF.EDIT, self.tr("与角色快速聊天"), triggered=self._show_quick_chat),
+            Action(QIcon(), self.tr("角色成长记录"), triggered=self._show_growth_panel),
+            Action(QIcon(), self.tr("自主探索与收藏"), triggered=self._show_exploration_panel),
+            Action(QIcon(), self.tr("角色装扮"), triggered=self._show_wardrobe),
+            Action(QIcon(), self.tr("装扮锚点编辑"), triggered=self._show_wardrobe_calibration),
+            self._click_through_action,
+            self._perch_action,
+            Action(QIcon(), self.tr("回到桌面右下角"), triggered=self._return_to_desktop_corner),
+            self._minimal_action, self._quiet_action, self._fullscreen_action,
+        ])
+        self.mood_menu = RoundMenu(self.tr("角色情绪与行为"), self.StatMenu)
+        self._mood_status_action = Action(QIcon(), self.tr("当前：自主行为未开启"))
+        self._mood_status_action.setEnabled(False)
+        self._mood_toggle_action = Action(QIcon(), self.tr("开启自主行为"),
+                                         triggered=self._toggle_autonomy)
+        self._mood_personality_action = Action(QIcon(), self.tr("性格：均衡（点击切换）"),
+                                              triggered=self._cycle_autonomy_personality)
+        self._mood_warmth_action = Action(QIcon(), self.tr("愉悦度：30 / 100"))
+        self._mood_warmth_action.setEnabled(False)
+        self._mood_proactive_action = Action(QIcon(), self.tr("开启主动问候"),
+                                             triggered=self._toggle_proactive_companion)
+        self.mood_menu.addActions([self._mood_status_action, self._mood_warmth_action,
+                                   self._mood_toggle_action, self._mood_personality_action,
+                                   self._mood_proactive_action])
+        self.StatMenu.addMenu(self.mood_menu)
+        self._sync_mood_menu()
+        self.group_menu = RoundMenu(self.tr("多角色陪伴"),self.StatMenu)
+        self.group_menu.addActions([
+            Action(QIcon(),self.tr("我的房间…"),triggered=self._show_companion_room),
+            Action(QIcon(),self.tr("添加陪伴角色…"),triggered=self._add_companion_role),
+            Action(QIcon(),self.tr("选择主角色…"),triggered=self._choose_primary_companion),
+            Action(QIcon(),self.tr("移出陪伴角色…"),triggered=self._remove_companion_role),
+            Action(QIcon(),self.tr("重新排列小队"),triggered=self._companion_group.rearrange),
+            Action(QIcon(),self.tr("关闭全部陪伴角色"),triggered=self._companion_group.clear),
+        ])
+        self.StatMenu.addMenu(self.group_menu)
+        self.StatMenu.addSeparator()
         self.StatMenu.addMenu(self.act_menu)
         self.StatMenu.addMenu(self.companion_menu)
         self.StatMenu.addMenu(self.change_menu)
@@ -1066,8 +1339,286 @@ class PetWidget(QWidget):
     #     self.statLabel.setText(statusText)
 
 
+    def _sync_mood_menu(self, plan=None):
+        if self._mood_status_action is None:
+            return
+        self._mood_toggle_action.setText(
+            self.tr("关闭自主行为") if self._local_mood.enabled else self.tr("开启自主行为"))
+        profile = self._local_mood.profile(self.curr_pet_name)
+        personality = PERSONALITIES[profile["personality"]]
+        self._mood_personality_action.setText("性格：{}（点击切换）".format(personality))
+        self._mood_warmth_action.setText("愉悦度：{} / 100".format(profile["warmth"]))
+        self._mood_proactive_action.setText(
+            self.tr("关闭主动问候") if profile["proactive"] else self.tr("开启主动问候"))
+        self._mood_personality_action.setEnabled(not self._local_mood.invalid)
+        self._mood_proactive_action.setEnabled(not self._local_mood.invalid)
+        if self._local_mood.last_error:
+            status = "当前：情绪存档读取或保存异常"
+            self._mood_status_action.setToolTip(self._local_mood.last_error)
+        elif plan is None:
+            status = "当前：自主行为未开启" if not self._local_mood.enabled else "当前：等待更新"
+            self._mood_status_action.setToolTip("")
+        else:
+            status = "当前：{} · {}".format(plan.mood, plan.reason)
+            self._mood_status_action.setToolTip("")
+        if self._mood_status_action.text() != status:
+            self._mood_status_action.setText(status)
+
+    def _toggle_autonomy(self):
+        self._local_mood.enabled = not self._local_mood.enabled
+        if self._local_mood.enabled:
+            self._autonomy_timer.start()
+        else:
+            self._autonomy_timer.stop()
+            self._local_mood.reset_session()
+        self._refresh_autonomy()
+
+    def _cycle_autonomy_personality(self):
+        self._local_mood.cycle(self.curr_pet_name)
+        self._refresh_autonomy()
+
+    def _toggle_proactive_companion(self):
+        self._local_mood.toggle_proactive(self.curr_pet_name)
+        self._local_mood.observe(self.curr_pet_name, False)
+        self._refresh_autonomy()
+
+    def _refresh_autonomy(self):
+        worker = getattr(self, "workers", {}).get("Animation")
+        if not self._local_mood.enabled:
+            if worker is not None:
+                worker.autonomy_plan = None
+            self._sync_mood_menu()
+            return
+        role = self.curr_pet_name
+        profile = self._local_mood.profile(role)
+        if self._local_mood.invalid:
+            if worker is not None:
+                worker.autonomy_plan = None
+            self._local_mood.observe(role, False)
+            self._sync_mood_menu()
+            return
+        interaction = getattr(self, "workers", {}).get("Interaction")
+        phase = getattr(self, "_assistant_interaction_state", None)
+        busy = (self.is_follow_mouse or settings.draging or not settings.onfloor
+                or bool(settings.defaultAct.get(role))
+                or getattr(interaction, "interact", None) is not None
+                or (phase is not None and phase[0] == role and phase[1] != "idle")
+                or getattr(self, "_assistant_voice_active", False))
+        visible = self.isVisible() and not self._doro_live2d_active
+        quiet = self._quiet_desktop or self._minimal_desktop
+        exploration = "none"
+        ready_id = None
+        if visible and not busy and not settings.focus_timer_on:
+            try:
+                info = exploration_snapshot(settings.task_data.taskData, role, int(time.time()))
+                if info["active"] and not info["clock_rollback"]:
+                    exploration = "ready" if info["ready"] else "active"
+                    if info["ready"]:
+                        ready_id = info["active"]["id"]
+            except (ExplorationError, OSError, TypeError, ValueError):
+                pass
+        plan = decide(role, personality=profile["personality"],
+                      hp_tier=settings.pet_data.hp_tier,
+                      focus=bool(settings.focus_timer_on),
+                      rest=self._growth_tracker.phase == "rest",
+                      busy=bool(busy), quiet=quiet, visible=visible,
+                      exploration=exploration,
+                      recent_positive=self._local_mood.recently_positive(role),
+                      warmth=profile["warmth"])
+        if worker is not None:
+            worker.autonomy_plan = plan
+        self._sync_mood_menu(plan)
+        # Never infer user inactivity from keyboard, screen or applications.
+        # Only this pet's visible/available state and explicit interactions
+        # control the local, separately opted-in proactive feature.
+        assistant = getattr(self, "_pet_assistant", None)
+        active_window = QApplication.activeWindow()
+        eligible = (profile["proactive"] and visible and not busy and not quiet
+                    and settings.pet_data.hp_tier > 1 and not settings.focus_timer_on
+                    and settings.bubble_on
+                    and (assistant is None or not assistant.isVisible())
+                    and (active_window is None or active_window is self)
+                    and QApplication.activePopupWidget() is None
+                    and QApplication.activeModalWidget() is None)
+        text = self._local_mood.reserve_prompt(
+            role, eligible=eligible,
+            ready_id=ready_id if plan.mood == "期待" else None,
+            idle_allowed=exploration == "none")
+        if text:
+            self.register_bubbleText({"message": text, "timeout": 5})
+        if self._local_mood.last_error:
+            self._sync_mood_menu(plan)
+
+    def _close_companion_room(self):
+        dialog = getattr(self,"_room_dialog",None)
+        if dialog is not None:
+            dialog.reject()
+
+    def _room_social_available(self):
+        assistant = getattr(self,"_pet_assistant",None)
+        phase = getattr(self,"_assistant_interaction_state",None)
+        return (self.isVisible() and not self._doro_live2d_active
+                and not self._quiet_desktop and not self._minimal_desktop
+                and not settings.focus_timer_on and not settings.draging
+                and not self.is_follow_mouse and settings.pet_data.hp_tier>1
+                and (phase is None or phase[1]=="idle")
+                and not getattr(self,"_assistant_voice_active",False)
+                and (assistant is None or not assistant.isVisible()))
+
+    def _show_companion_room(self):
+        from DyberPet.assistant.room_ui import RoomDialog
+        if self._doro_live2d_active:
+            self._companion_warning("独立 Live2D 暂不支持原生逐帧房间。")
+            return
+        if self._room_dialog is not None:
+            self._room_dialog.raise_()
+            return
+        members = (self.curr_pet_name,*self._companion_group.windows)
+        art = tuple(window.art for window in self._companion_group.windows.values())
+        dialog = RoomDialog(lambda:settings.task_data,Path(basedir)/"res"/"role",
+                            members,art,self,collection_roles=tuple(self.pets),
+                            social_available=self._room_social_available)
+        self._room_dialog = dialog
+        try:
+            dialog.exec()
+        finally:
+            self._room_dialog = None
+            dialog.deleteLater()
+
+    def _companion_names(self):
+        return tuple(self.pets)
+
+    def _companion_data(self):
+        return settings.task_data.taskData
+
+    def _companion_view(self):
+        screen = (QApplication.screenAt(self.frameGeometry().center())
+                  or self.screen() or QApplication.primaryScreen())
+        area = screen.availableGeometry() if screen is not None else QRect()
+        return GroupView(self.curr_pet_name,area,self.frameGeometry(),
+                         self.isVisible() and not self._doro_live2d_active,
+                         bool(settings.on_top_hint),self._desktop_presence.enabled,
+                         self._minimal_desktop)
+
+    def _companion_warning(self,text):
+        QMessageBox.information(self,self.tr("多角色陪伴"),text)
+
+    def _add_companion_role(self):
+        if self._doro_live2d_active:
+            self._companion_warning("当前独立 Live2D 运行时暂不支持原生小队。")
+            return
+        if len(self._companion_group.windows)>=MAX_COMPANIONS:
+            self._companion_warning("最多两位陪伴角色；请先移出一位。")
+            return
+        names = self._companion_group.candidates()
+        if not names:
+            self._companion_warning("没有其他已安装的主桌宠角色；可在角色管理中添加。")
+            return
+        name,ok = QInputDialog.getItem(self,"添加陪伴角色",
+                                       "从已安装原生角色中选择：",names,0,False)
+        if ok and not self._doro_live2d_active:
+            try:
+                self._companion_group.add(name)
+            except (CompanionError,OSError,RuntimeError,ValueError,TypeError) as exc:
+                self._companion_warning("无法添加："+str(exc))
+
+    def _promote_companion(self,name):
+        if (self._doro_live2d_active or self.is_follow_mouse or settings.draging
+                or name not in self._companion_group.windows):
+            return
+        self._change_pet(name)
+
+    def _choose_primary_companion(self):
+        names = list(self._companion_group.windows)
+        if not names:
+            self._companion_warning("请先添加陪伴角色。")
+            return
+        name,ok = QInputDialog.getItem(self,"选择主角色",
+                                       "切换后可使用该角色完整养成、聊天与装扮：",names,0,False)
+        if ok:
+            self._promote_companion(name)
+
+    def _remove_companion_role(self):
+        names = list(self._companion_group.windows)
+        if not names:
+            return
+        name,ok = QInputDialog.getItem(self,"移出陪伴角色","选择角色：",names,0,False)
+        if ok:
+            self._companion_group.remove(name)
+
     def _show_pet_assistant(self):
-        """Open the optional assistant without interrupting pet animations."""
+        self._open_pet_assistant(compact=False)
+
+    def _load_wardrobe_selection(self):
+        from DyberPet.assistant.wardrobe_state import profile_for, empty_outfit, WardrobeError
+        try:
+            self._wardrobe_outfit = profile_for(settings.task_data.taskData,
+                                                self.curr_pet_name)["active"]
+        except (WardrobeError, OSError, ValueError, TypeError):
+            self._wardrobe_outfit = empty_outfit()
+
+    def _load_wardrobe_renderer(self):
+        from DyberPet.assistant.wardrobe_render import WardrobeRenderer
+        from DyberPet.assistant.wardrobe_calibration import local_manifest
+        from DyberPet.assistant.wardrobe_state import WardrobeError
+        root = Path(basedir) / "res" / "role" / self.curr_pet_name
+        try:
+            manifest = local_manifest(settings.task_data.taskData, self.curr_pet_name)
+            self._wardrobe_renderer = WardrobeRenderer(root, self.pet_conf, manifest=manifest)
+        except (WardrobeError, OSError, ValueError, TypeError) as exc:
+            # A corrupt local override does not replace the user's save.
+            self._wardrobe_renderer = WardrobeRenderer(root, self.pet_conf)
+            self._wardrobe_renderer.error = str(exc)
+
+    def _show_wardrobe_calibration(self):
+        from DyberPet.assistant.wardrobe_calibration_ui import CalibrationDialog
+        if self._doro_live2d_active:
+            QMessageBox.information(self, "装扮锚点编辑", "独立 Live2D 角色不适用逐帧标定。")
+            return
+        role = self.curr_pet_name
+        root = Path(basedir) / "res" / "role" / role
+        dialog = CalibrationDialog(lambda: settings.task_data, role, root, self.pet_conf, self)
+        if dialog.exec() and dialog.saved and self.curr_pet_name == role:
+            self._load_wardrobe_renderer()
+            self.set_img(reposition=False)
+            return True
+        return False
+
+    def _show_wardrobe(self):
+        from DyberPet.assistant.wardrobe_ui import WardrobeDialog
+        if self._doro_live2d_active:
+            QMessageBox.information(self, "角色装扮", "独立 Live2D 角色暂不支持逐帧配件。")
+            return
+        role = self.curr_pet_name
+        while self.curr_pet_name == role and not self._doro_live2d_active:
+            dialog = WardrobeDialog(lambda: settings.task_data, role,
+                                    self._wardrobe_renderer, self)
+            accepted = dialog.exec()
+            requested = dialog.calibration_requested
+            applied = dialog.applied
+            dialog.deleteLater()
+            if not accepted or self.curr_pet_name != role:
+                return
+            if requested:
+                if self._show_wardrobe_calibration():
+                    continue
+                return
+            if applied is not None:
+                self._wardrobe_outfit = applied
+                self.set_img(reposition=False)
+            return
+
+    def _show_growth_panel(self):
+        self.show_growth.emit()
+
+    def _show_exploration_panel(self):
+        self.show_exploration.emit()
+
+    def _show_quick_chat(self):
+        self._open_pet_assistant(compact=True)
+
+    def _open_pet_assistant(self, compact=False):
+        """Both views share one dialogue, history, model and worker lifecycle."""
         from DyberPet.assistant.ui import PetAssistantDialog
         from pathlib import Path
         if not hasattr(self, "_pet_assistant") or self._pet_assistant is None:
@@ -1081,14 +1632,20 @@ class PetWidget(QWidget):
             self._pet_assistant.motion_toggled.connect(self._set_character_motion_enabled)
             self._pet_assistant.speech_started.connect(self._assistant_speech_started)
             self._pet_assistant.speech_finished.connect(self._assistant_speech_finished)
+            self._pet_assistant.interaction_changed.connect(
+                self._assistant_interaction_changed)
         else:
             self._pet_assistant.set_character(self.curr_pet_name)
         self._sync_assistant_actions()
         self._set_character_motion_enabled(
             self._pet_assistant.motion_enabled.isChecked())
+        self._pet_assistant.set_compact_mode(compact)
         self._pet_assistant.show()
+        self._position_compact_assistant()
         self._pet_assistant.raise_()
         self._pet_assistant.activateWindow()
+        if self._pet_assistant.compact_mode:
+            self._pet_assistant.message.setFocus()
 
     def _sync_assistant_actions(self):
         try:
@@ -1111,11 +1668,57 @@ class PetWidget(QWidget):
         if character != self.curr_pet_name:
             return
         self._assistant_voice_active = True
-        self._assistant_reply_bubble(message)
+        assistant = getattr(self, "_pet_assistant", None)
+        # Bubble visibility is independent from speech state and native actions.
+        # Legacy callers without a dialog keep the global bubble preference.
+        if assistant is None or assistant.bubble_enabled.isChecked():
+            self._assistant_reply_bubble(message)
         options = settings.act_data.allAct_params.get(self.curr_pet_name, {})
         talk = available_talk_action(options)
         if talk is not None:
             self._assistant_play_action(talk)
+
+    def _assistant_interaction_changed(self, character, phase):
+        """Acknowledge voice phases once, while native user interaction wins."""
+        if (character != self.curr_pet_name
+                or phase not in ("idle", "listening", "thinking", "speaking", "stopping")):
+            return
+        state = (character, phase)
+        if getattr(self, "_assistant_interaction_state", None) == state:
+            return
+        self._assistant_interaction_state = state
+        # Speech keeps its existing started/finished channel. Ending a phase
+        # never stops native animation, including one the user has since chosen.
+        if phase not in ("listening", "thinking"):
+            return
+
+        workers = getattr(self, "workers", {})
+        interaction = workers.get("Interaction")
+        animation = workers.get("Animation")
+        pet_conf = getattr(self, "pet_conf", None)
+        available = settings.act_data.allAct_params.get(character, {})
+        if (interaction is not None and animation is not None
+                and getattr(interaction, "pet_conf", None) is pet_conf
+                and getattr(pet_conf, "petname", None) == character
+                and settings.petname == character
+                and getattr(interaction, "interact", "unknown") is None
+                and not getattr(interaction, "is_killed", True)
+                and not getattr(interaction, "is_paused", True)
+                and not getattr(animation, "is_killed", True)
+                and not getattr(animation, "is_paused", True)
+                and not settings.draging and settings.onfloor != 0
+                and not self.is_follow_mouse and not settings.focus_timer_on
+                and not settings.defaultAct.get(character)):
+            action = available_interaction_action(
+                available, pet_conf, phase, hp_tier=settings.pet_data.hp_tier)
+            if action is not None:
+                self._assistant_play_action(action)
+                return
+
+        assistant = getattr(self, "_pet_assistant", None)
+        if assistant is None or assistant.bubble_enabled.isChecked():
+            self._assistant_notice_bubble(
+                "正在听你说话…" if phase == "listening" else "正在思考…")
 
     def _assistant_speech_finished(self, character):
         if character == self.curr_pet_name:
@@ -1161,6 +1764,9 @@ class PetWidget(QWidget):
     '''
     
     def refresh_pet(self):
+        self._close_companion_room()
+        self._load_wardrobe_selection()
+        self._load_wardrobe_renderer()
         # stop animation thread and start again
         self.stop_thread('Animation')
         self.stop_thread('Interaction')
@@ -1198,12 +1804,14 @@ class PetWidget(QWidget):
         # restart animation and interaction
         self.runAnimation()
         self.runInteraction()
+        self._refresh_autonomy()
         
         # restore data system
         settings.pet_data.frozen_data = False
 
         # Compensate items if any
         self._setup_compensate()
+        self._companion_group.reload()
     
 
     def _change_pet(self, pet_name: str) -> None:
@@ -1214,6 +1822,8 @@ class PetWidget(QWidget):
         """
         if self.curr_pet_name == pet_name:
             return
+        old_role = self.curr_pet_name
+        self._close_companion_room()
         
         # close all accessory widgets (subpet, accessory animation, etc.)
         self.close_all_accs.emit()
@@ -1251,10 +1861,14 @@ class PetWidget(QWidget):
 
         self.runAnimation()
         self.runInteraction()
+        self._refresh_autonomy()
 
         self.workers['Scheduler'].send_greeting()
         # Compensate items if any
         self._setup_compensate()
+        self._perch.pin()
+        if getattr(self,"_companion_group",None) is not None:
+            self._companion_group.main_changed(old_role,pet_name)
         # Due to Qt internal behavior, sometimes has to manually correct the position back
         pos_x, pos_y = self.pos().x(), self.pos().y()
         QTimer.singleShot(10, lambda: self.move(pos_x, pos_y))
@@ -1266,6 +1880,7 @@ class PetWidget(QWidget):
         :return:
         """
         self.curr_pet_name = pet_name
+        self._assistant_interaction_state = None
         settings.petname = pet_name
         settings.tunable_scale = settings.scale_dict.get(pet_name, 1.0)
         pic_dict = _load_all_pic(pet_name)
@@ -1274,6 +1889,8 @@ class PetWidget(QWidget):
         # source PNG canvas sizes vary. Consistent author art is left alone.
         from tools.native_sprite_canvas import NativeSpriteCanvas
         self._sprite_canvas = NativeSpriteCanvas(self.pet_conf)
+        self._load_wardrobe_renderer()
+        self._load_wardrobe_selection()
         
         self.margin_value = 0 #0.1 * max(self.pet_conf.width, self.pet_conf.height) # 用于将widgets调整到合适的大小
         # Add customized animation
@@ -1417,6 +2034,7 @@ class PetWidget(QWidget):
         """
         if self.tray is None:
             self.tray = SystemTray(self.StatMenu, self) #QSystemTrayIcon(self)
+            self.tray.activated.connect(self._presence_tray_activated)
             self.tray.setIcon(QIcon(os.path.join(basedir, 'res/icons/icon.png')))
             self.tray.show()
         else:
@@ -1429,9 +2047,14 @@ class PetWidget(QWidget):
         canvas = getattr(self, "_sprite_canvas", None)
         canvas_w = canvas.width if canvas is not None and canvas.enabled else self.pet_conf.width
         canvas_h = canvas.height if canvas is not None and canvas.enabled else self.pet_conf.height
-        self.setFixedSize( int(max(self.tomato_time.width()+statbar_h,canvas_w*settings.tunable_scale)),
-                           int(2*statbar_h+canvas_h*settings.tunable_scale)
+        base_extra = 0
+        if self._perch.enabled and not self._minimal_desktop:
+            base_extra = self._perch_base.height() + max(0, self.petlayout.spacing())
+        status_extra = 0 if self._minimal_desktop else 2*statbar_h
+        self.setFixedSize( max(1, int(max(self.tomato_time.width()+statbar_h,canvas_w*settings.tunable_scale))),
+                           max(1, int(status_extra+canvas_h*settings.tunable_scale) + base_extra)
                          )
+        self._perch_base.setFixedWidth(min(96, max(1, self.width()-12)))
 
         #self.label.setFixedWidth(self.width())
 
@@ -1452,24 +2075,31 @@ class PetWidget(QWidget):
 
         if setImg:
             self.set_img()
+        self._perch.pin()
+        self._position_compact_assistant()
 
-    def set_img(self): #, img: QImage) -> None:
+    def set_img(self, *, reposition=True): #, img: QImage) -> None:
         """
         为窗体设置图片
         :param img: 图片
         :return:
         """
-        #print(settings.previous_anchor, settings.current_anchor)
-        if settings.previous_anchor != settings.current_anchor:
+        # A docked sprite retains its fixed position through native action frames.
+        if (reposition and not getattr(getattr(self, "_perch", None), "enabled", False)
+                and settings.previous_anchor != settings.current_anchor):
             self.move(self.pos().x()-settings.previous_anchor[0]+settings.current_anchor[0],
                       self.pos().y()-settings.previous_anchor[1]+settings.current_anchor[1])
 
+        source = settings.current_img
+        wardrobe = getattr(self, "_wardrobe_renderer", None)
+        painted = (wardrobe.compose(source, getattr(self, "_wardrobe_outfit", None))
+                   if wardrobe is not None else source)
         canvas = getattr(self, "_sprite_canvas", None)
         if canvas is not None and canvas.enabled:
             # This runs on the *actual desktop pet*, not only R43 QA viewer.
             # All source QPixmaps remain unmodified, and the label has a
             # fixed canvas throughout every native action transition.
-            drawn = canvas.render(settings.current_img, settings.tunable_scale)
+            drawn = canvas.render(source, settings.tunable_scale, painted=painted)
             self.label.setFixedSize(drawn.width(), drawn.height())
             self.label.setScaledContents(False)
             self.label.setPixmap(drawn)
@@ -1478,7 +2108,7 @@ class PetWidget(QWidget):
             height_tmp = int(settings.current_img.height()*settings.tunable_scale)
             self.label.setFixedSize(width_tmp, height_tmp)
             self.label.setScaledContents(True)
-            self.label.setPixmap(settings.current_img)
+            self.label.setPixmap(painted)
         # previous scaling soluton
         #self.label.resize(width_tmp, height_tmp)
         #self.label.setPixmap(QPixmap.fromImage(settings.current_img.scaled(width_tmp, height_tmp,
@@ -1527,6 +2157,9 @@ class PetWidget(QWidget):
             
             diff = self.pet_fv.updateValue(change_value, from_mod)
 
+        if status == 'hp' and from_mod == 'inventory' and diff > 0:
+            self._local_mood.positive(self.curr_pet_name, "feed")
+
         if send_note:
 
             if diff > 0:
@@ -1558,7 +2191,21 @@ class PetWidget(QWidget):
         self.fv_updated.emit(fv, fv_lvl)
 
 
+    def _record_growth_phase(self, status, timeleft):
+        role = None if self._doro_live2d_active else self.curr_pet_name
+        completed = self._growth_tracker.transition(status, timeleft, role)
+        if completed is None:
+            return
+        try:
+            if record_completion(settings.task_data, completed):
+                self._local_mood.positive(completed.role, "focus")
+                self.growth_feedback.emit(
+                    "{} 获得 {} XP（完成计时）".format(completed.role, completed.minutes))
+        except (OSError, GrowthError, TypeError, ValueError) as exc:
+            self.growth_feedback.emit("成长记录未保存：" + str(exc))
+
     def _change_time(self, status, timeleft):
+        self._record_growth_phase(status, timeleft)
         if status in ('tomato_start', 'tomato_rest', 'tomato_end',
                       'tomato_cencel', 'focus_start', 'focus_end',
                       'focus_cancel'):
@@ -1614,6 +2261,10 @@ class PetWidget(QWidget):
             self.focus_time.setValue(0)
             self.focus_time.setMaximum(0)
             self.focus_time.setFormat('')
+        # Update on a real phase transition as well as on the low-frequency
+        # timer, so a rest plan cannot linger into the next focus interval.
+        if status not in ("focus", "tomato"):
+            self._refresh_autonomy()
 
     def use_item(self, item_name):
         # Check if it's pet-required item
@@ -1701,6 +2352,8 @@ class PetWidget(QWidget):
         self.addItem_toInven.emit(n_items, item_names)
 
     def patpat(self):
+        if self.click_count < 7:
+            self._local_mood.positive(self.curr_pet_name, "pat")
         # 摸摸动画
         if self.click_count >= 7:
             self.bubble_manager.trigger_bubble("pat_frequent")
@@ -1755,6 +2408,9 @@ class PetWidget(QWidget):
         关闭窗口, 系统退出
         :return:
         """
+        self._autonomy_timer.stop()
+        self._close_companion_room()
+        self._companion_group.clear()
         settings.pet_data.save_data()
         settings.pet_data.frozen()
         self.stop_thread('Animation')
@@ -2053,7 +2709,7 @@ class PetWidget(QWidget):
         was_hover = getattr(self, "_motion_style", GROUND).kind == "hover"
         self._motion_enabled = enabled
         self._configure_character_motion()
-        if was_hover and not enabled and settings.onfloor != 0:
+        if was_hover and not enabled and settings.onfloor != 0 and not self._perch.enabled:
             self.move(self.pos().x(), int(self.floor_pos +
                                          settings.current_anchor[1]))
 
@@ -2063,7 +2719,7 @@ class PetWidget(QWidget):
         self._hover_offset = 0
         self._motion_style = (style_for(self.curr_pet_name)
                               if getattr(self, "_motion_enabled", True) else GROUND)
-        if self._motion_style.kind == "hover":
+        if self._motion_style.kind == "hover" and not self._perch.enabled:
             # Only positioning changes. Real hover sprites/gesture clips must
             # be supplied separately by a licensed character role.
             lift = self._motion_style.ground_lift(settings.tunable_scale)
@@ -2076,7 +2732,7 @@ class PetWidget(QWidget):
             self._motion_timer.start()
 
     def _hover_motion_tick(self):
-        if (self._motion_style.kind != "hover" or self.is_follow_mouse
+        if (self._perch.enabled or self._motion_style.kind != "hover" or self.is_follow_mouse
                 or settings.draging or settings.onfloor == 0
                 or not self.isVisible()):
             return
@@ -2105,6 +2761,8 @@ class PetWidget(QWidget):
         self._move_customized(plus_x, plus_y)
 
     def _move_customized(self, plus_x, plus_y):
+        if self._perch.enabled:
+            return
 
         #print(act_list)
         #direction, frame_move = str(act_list[0]), float(act_list[1])

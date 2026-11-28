@@ -23,6 +23,7 @@ from DyberPet.conf import *
 
 import DyberPet.settings as settings
 from DyberPet.assistant.character_motion import is_authored_gait_frame
+from DyberPet.assistant.autonomy import can_apply, eligible_clips
 basedir = settings.BASEDIR
 
 # system config
@@ -57,6 +58,8 @@ class Animation_worker(QObject):
         self.act_cmlt_prob = self._cal_prob(self.current_status)
         self.is_killed = False
         self.is_paused = False
+        self.autonomy_plan = None
+        self._autonomy_last_clip = float("-inf")
 
 
     def run(self):
@@ -152,11 +155,39 @@ class Animation_worker(QObject):
 
     
 
+    def _run_autonomous(self):
+        plan = self.autonomy_plan
+        role = settings.petname
+        hp = settings.pet_data.hp_tier
+        if not can_apply(plan, role=role, hp_tier=hp,
+                         focus=settings.focus_timer_on, dragging=bool(settings.draging),
+                         on_floor=bool(settings.onfloor),
+                         manual=bool(settings.defaultAct.get(role)),
+                         paused=self.is_paused, killed=self.is_killed):
+            return False
+        if self.pet_conf.petname != role:
+            return False
+        # No interaction dispatch, accessory, network call or extra thread.
+        # Select one authored clip at a bounded cadence, otherwise idle.
+        acts = [self.pet_conf.default]
+        now = time.monotonic()
+        if plan.behavior != "idle" and now - self._autonomy_last_clip >= plan.interval:
+            options = settings.act_data.allAct_params.get(role, {})
+            selected = eligible_clips(self.pet_conf, options, plan.behavior,
+                                      hp, settings.pet_data.fv_lvl)
+            if selected is not None:
+                _, acts = selected
+                self._autonomy_last_clip = now
+        self._run_acts(acts, None)
+        return True
+
     def random_act(self) -> None:
         """
         随机执行动作
         :return:
         """
+        if self._run_autonomous():
+            return
         acts = None
         accs = None
         # If HP type is not starving, this condition also makes sure only starving animation is played

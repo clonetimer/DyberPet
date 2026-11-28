@@ -206,10 +206,29 @@ class DyberPetApp(QApplication):
         # This runs PetWidget's existing flush/stop/close path.
         self.p.quit()
 
+    def _show_growth_dashboard(self):
+        page = self.board.taskInterface
+        page.growthPanel.refresh()
+        self.board.switchTo(page)
+        self.board.show()
+        self.board.raise_()
+        self.board.activateWindow()
+        page.ensureWidgetVisible(page.growthPanel)
+
+    def _show_exploration_dashboard(self):
+        page = self.board.taskInterface
+        page.explorationPanel.refresh()
+        self.board.switchTo(page)
+        self.board.show()
+        self.board.raise_()
+        self.board.activateWindow()
+        page.ensureWidgetVisible(page.explorationPanel)
+
     def __connectSignalToSlot(self):
         # Main Widget - others
         self.p.setup_notification.connect(self.note.setup_notification)
         self.p.setup_bubbleText.connect(self.note.setup_bubbleText)
+        self.p.desktop_presentation_changed.connect(self.note.set_desktop_presentation)
         self.p.change_note.connect(self.note.change_pet)
         self.p.change_note.connect(self.conp.charCardInterface._finishStateTooltip)
         self.p.close_bubble.connect(self.note.close_bubble)
@@ -258,6 +277,12 @@ class DyberPetApp(QApplication):
         self.p.addCoins.connect(self.board.backpackInterface.addCoins)
 
         # Tasks and Timer
+        self.p.show_growth.connect(self._show_growth_dashboard)
+        self.p.show_exploration.connect(self._show_exploration_dashboard)
+        self.p.growth_feedback.connect(self.board.taskInterface.growthPanel.report)
+        self.p.growth_feedback.connect(self.board.taskInterface.explorationPanel.refresh)
+        self.p.change_note.connect(self.board.taskInterface.growthPanel.refresh)
+        self.p.change_note.connect(self.board.taskInterface.explorationPanel.refresh)
         self.board.taskInterface.focusPanel.start_pomodoro.connect(self.p.run_tomato)
         self.board.taskInterface.focusPanel.cancel_pomodoro.connect(self.p.cancel_tomato)
         self.board.taskInterface.focusPanel.start_focus.connect(self.p.run_focus)
@@ -311,6 +336,7 @@ def _assistant_package_smoke():
     from DyberPet.assistant.portable import inspect_assets
     from DyberPet.assistant.ui import PetAssistantDialog
     from DyberPet.assistant.persona import PERSONAS
+    from DyberPet.assistant.speech import split_speech_text
     report = {"resource_root": os.getcwd(), "assets": inspect_assets(os.getcwd()),
               "persona_count": len(PERSONAS), "assistant_dialog": False,
               "optional_voice_imports": {}}
@@ -322,8 +348,28 @@ def _assistant_package_smoke():
             "Kitty", Path(temp) / "sandbox",
             role_root=Path(os.getcwd()) / "res" / "role")
         report["assistant_dialog"] = bool(
-            dialog.workspace.root.is_dir() and dialog.persona.count() >= 7)
+            dialog.workspace.root.is_dir() and dialog.persona.count() >= 7
+            and dialog.voice_chat_button.isEnabled()
+            and not dialog.voice_end_button.isEnabled()
+            and not dialog.voice_conversation.active and dialog._job is None)
+        report["voice_conversation_starts_off"] = not dialog.voice_conversation.active
+        report["voice_settings_available"] = bool(
+            dialog.audio_settings.device_selector.count() >= 1
+            and dialog.audio_settings.voice_selector.count() >= 1
+            and dialog.audio_settings.rate_spin.minimum() == 100
+            and dialog.audio_settings.rate_spin.maximum() == 230
+            and dialog.audio_settings.refresh_button.isEnabled()
+            and not dialog.audio_settings.toggle_button.isChecked()
+            and dialog._job is None)
         dialog.close()
+    sample = "完整播报检查。" * 200
+    chunks = split_speech_text(sample)
+    report["complete_speech_segmentation_verified"] = bool(
+        len(chunks) > 1 and all(len(chunk) <= 500 for chunk in chunks)
+        and "".join(chunks) == sample)
+    if not (report["voice_settings_available"]
+            and report["complete_speech_segmentation_verified"]):
+        raise RuntimeError("Portable voice settings or complete speech unavailable")
     # Exercise the actual packaged role converter with an original synthetic
     # PNG so missing Pillow/tool modules cannot pass an EXE startup-only smoke.
     from DyberPet.assistant.character_import_smoke import verify_portable_character_importer

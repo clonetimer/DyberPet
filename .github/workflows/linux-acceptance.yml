@@ -8,6 +8,24 @@ on:
   pull_request:
     paths:
       - ".github/workflows/linux-acceptance.yml"
+      - "DyberPet/assistant/speech.py"
+      - "DyberPet/assistant/audio_probe.py"
+      - "DyberPet/assistant/audio_settings.py"
+      - "DyberPet/assistant/ui.py"
+      - "DyberPet/assistant/trial_records.py"
+      - "DyberPet/assistant/voice_readiness.py"
+      - "tests/test_assistant_linux_tts.py"
+      - "tests/test_assistant_linux_tts_readiness.py"
+      - "tests/test_assistant_linux_voice_compatibility.py"
+      - "tests/test_assistant_audio_probe.py"
+      - "tests/test_assistant_pulseaudio_probe_integration.py"
+      - "tests/test_assistant_alsa_probe_integration.py"
+      - "tests/test_assistant_pipewire_pulse_probe_integration.py"
+      - "tests/test_assistant_audio_settings_qt.py"
+      - "tests/test_assistant_trial_records.py"
+      - "tests/test_assistant_audio_settings_qt.py"
+      - "docs/pet_assistant.md"
+      - "docs/linux_acceptance.md"
       - "requirements-linux-portable.txt"
       - "tools/build_linux_portable.sh"
       - "tools/generate_builtin_chibi_demos.py"
@@ -33,6 +51,52 @@ on:
       - "tests/test_pet_pointer_gestures.py"
       - "DyberPet/modules.py"
       - "DyberPet/DyberPet.py"
+      - "DyberPet/assistant/desktop_presence.py"
+      - "DyberPet/assistant/growth.py"
+      - "DyberPet/assistant/growth_ui.py"
+      - "DyberPet/assistant/exploration.py"
+      - "DyberPet/assistant/model_routing.py"
+      - "DyberPet/assistant/screen_*.py"
+      - "DyberPet/assistant/desktop_actions.py"
+      - "DyberPet/assistant/companion_*.py"
+      - "tests/test_assistant_companion_group_qt.py"
+      - "DyberPet/assistant/room_*.py"
+      - "DyberPet/assistant/social_state.py"
+      - "tests/test_assistant_social.py"
+      - "tests/test_assistant_room*.py"
+      - "docs/r1-user-guide-zh.md"
+      - "docs/r1-release-candidate.md"
+      - "tests/test_r1_release_packaging.py"
+      - "tools/build_linux_portable.sh"
+      - "tests/test_assistant_r1_performance_qt.py"
+      - "tools/r1_performance_audit.py"
+      - "DyberPet/assistant/action_runtime.py"
+      - "tests/test_assistant_desktop_actions*.py"
+      - "DyberPet/assistant/persona.py"
+      - "tests/test_assistant_screen*.py"
+      - "DyberPet/assistant/preferences.py"
+      - "DyberPet/assistant/ui.py"
+      - "tests/test_assistant_model_routing.py"
+      - "tests/test_assistant_setup_qt.py"
+      - "DyberPet/assistant/autonomy.py"
+      - "DyberPet/assistant/autonomy_state.py"
+      - "DyberPet/assistant/wardrobe_*.py"
+      - "tests/test_assistant_wardrobe*.py"
+      - "tests/test_assistant_custom_role_integration_qt.py"
+      - "res/role/Kitty/wardrobe.json"
+      - "res/role/ChrisKitty/wardrobe.json"
+      - "tests/test_assistant_autonomy_state.py"
+      - "tests/test_assistant_autonomy.py"
+      - "DyberPet/assistant/exploration_ui.py"
+      - "tests/test_assistant_exploration.py"
+      - "tests/test_assistant_exploration_qt.py"
+      - "DyberPet/Dashboard/taskUI.py"
+      - "tests/test_assistant_growth.py"
+      - "tests/test_assistant_growth_qt.py"
+      - "DyberPet/assistant/presentation_policy.py"
+      - "DyberPet/Notification.py"
+      - "tests/test_assistant_presentation_policy.py"
+      - "tests/test_assistant_desktop_presence_qt.py"
       - "tests/test_qchibi_pose_geometry.py"
       - "tests/test_qchibi_native_threeview.py"
       - "tests/test_character_catalog_search.py"
@@ -73,10 +137,102 @@ jobs:
           cache-dependency-path: requirements-linux-portable.txt
       - name: Install virtual X11 and runtime dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y xvfb xauth libxcb1 libx11-xcb1 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-xinerama0 libxcb-xfixes0 libxcb-shape0 libxcb-sync1 libxkbcommon-x11-0 libxrender1 libxi6 libxext6 libfontconfig1 libdbus-1-3 libglib2.0-0 libgl1 libegl1 libopengl0 libespeak1
+          timeout 8m sudo apt-get update -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30
+          timeout 8m sudo apt-get install -y xvfb xauth libxcb1 libx11-xcb1 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-xinerama0 libxcb-xfixes0 libxcb-shape0 libxcb-sync1 libxkbcommon-x11-0 libxrender1 libxi6 libxext6 libfontconfig1 libdbus-1-3 libglib2.0-0 libgl1 libegl1 libopengl0 libespeak1 espeak-ng libportaudio2 libasound2-plugins pulseaudio pulseaudio-utils pipewire pipewire-pulse wireplumber dbus-x11 x11-apps
       - name: Install application dependencies
         run: python -m pip install -r requirements-linux-portable.txt
+      - name: Verify cancellable Linux eSpeak NG backend
+        run: |
+          command -v espeak-ng
+          espeak-ng --version
+          python -m unittest discover -s tests -p "test_assistant_linux_tts.py" -v
+          python -m unittest discover -s tests -p "test_assistant_linux_tts_readiness.py" -v
+          python -m unittest discover -s tests -p "test_assistant_linux_voice_compatibility.py" -v
+          python -m unittest discover -s tests -p "test_assistant_audio_probe.py" -v
+          output="$(mktemp --suffix=.wav)"
+          printf 'DyberPet offline speech synthesis smoke test.' | espeak-ng --stdin -w "$output"
+          test -s "$output"
+          rm -f "$output"
+      - name: Verify actual PortAudio capture through PulseAudio null source
+        shell: bash
+        run: |
+          pulseaudio --start --exit-idle-time=-1
+          for attempt in $(seq 1 20); do
+            if pactl info >/dev/null 2>&1; then break; fi
+            sleep 0.25
+          done
+          pactl info
+          pactl load-module module-null-source source_name=dyberpet_probe_source rate=48000 channels=1
+          pactl set-default-source dyberpet_probe_source
+          sleep 1
+          # Ubuntu's system PortAudio exposes ALSA, not necessarily a native PulseAudio host.
+          # Only the test process uses this temporary default PCM.
+          cat > "$RUNNER_TEMP/dyberpet-pulse.conf" <<'ALSA'
+          </usr/share/alsa/alsa.conf>
+          pcm.!default {
+            type pulse
+            hint {
+              show on
+              description "DyberPet PulseAudio CI default"
+            }
+          }
+          ALSA
+          timeout 45s env ALSA_CONFIG_PATH="$RUNNER_TEMP/dyberpet-pulse.conf" PULSE_SOURCE=dyberpet_probe_source \
+            DYBERPET_PULSEAUDIO_INTEGRATION=1 DYBERPET_EXPECTED_PULSE_SOURCE=dyberpet_probe_source \
+            python -m unittest discover -s tests -p "test_assistant_pulseaudio_probe_integration.py" -v
+      - name: Verify actual PortAudio capture through ALSA null PCM
+        shell: bash
+        run: |
+          # Keep the distribution ALSA definitions and expose a named null-backed PCM.
+          cat > "$RUNNER_TEMP/dyberpet-asound.conf" <<'ALSA'
+          </usr/share/alsa/alsa.conf>
+          pcm.!default {
+            type plug
+            slave.pcm {
+              type null
+            }
+            hint {
+              show on
+              description "DyberPet isolated ALSA null capture"
+            }
+          }
+          ALSA
+          timeout 45s env ALSA_CONFIG_PATH="$RUNNER_TEMP/dyberpet-asound.conf" \
+            DYBERPET_ALSA_INTEGRATION=1 \
+            python -m unittest discover -s tests -p "test_assistant_alsa_probe_integration.py" -v
+      - name: Verify PortAudio capture through PipeWire PulseAudio compatibility server
+        shell: bash
+        run: |
+          pulseaudio -k || true
+          dbus-run-session -- bash -euo pipefail -c '
+            export XDG_RUNTIME_DIR="$(mktemp -d)"
+            chmod 700 "$XDG_RUNTIME_DIR"
+            pipewire &
+            PW_PID=$!
+            wireplumber &
+            WP_PID=$!
+            pipewire-pulse &
+            PP_PID=$!
+            cleanup() {
+              kill "$PP_PID" "$WP_PID" "$PW_PID" 2>/dev/null || true
+              wait "$PP_PID" "$WP_PID" "$PW_PID" 2>/dev/null || true
+              rm -rf "$XDG_RUNTIME_DIR"
+            }
+            trap cleanup EXIT
+            ready=0
+            for attempt in $(seq 1 40); do
+              if pactl info >/dev/null 2>&1; then ready=1; break; fi
+              sleep 0.25
+            done
+            test "$ready" = 1
+            pactl info
+            pactl load-module module-null-sink sink_name=dyberpet_pipewire_probe rate=48000 channels=1
+            pactl set-default-source dyberpet_pipewire_probe.monitor
+            sleep 1
+            timeout 45s env ALSA_CONFIG_PATH="$RUNNER_TEMP/dyberpet-pulse.conf" PULSE_SOURCE=dyberpet_pipewire_probe.monitor \
+              DYBERPET_PULSEAUDIO_INTEGRATION=1 DYBERPET_EXPECTED_PULSE_SOURCE=dyberpet_pipewire_probe.monitor \
+              python -m unittest discover -s tests -p "test_assistant_pulseaudio_probe_integration.py" -v
+          '
       - name: Require real Qt Widgets and XCB platform libraries
         run: |
           python - <<'PY'
@@ -116,6 +272,101 @@ jobs:
           xvfb-run -a -s "-screen 0 1280x800x24" env \
             HOME="$RUNNER_TEMP/dyberpet-linux-home" QT_QPA_PLATFORM=xcb \
             python -m unittest discover -s tests -p "test_assistant_qt.py" -v
+      - name: Exercise desktop presence window flags and recall geometry under X11
+        shell: bash
+        run: |
+          xvfb-run -a -s "-screen 0 1280x800x24" env \
+            HOME="$RUNNER_TEMP/dyberpet-linux-home" QT_QPA_PLATFORM=xcb \
+            python -m unittest discover -s tests -p "test_assistant_desktop_presence_qt.py" -v
+      - name: Exercise growth settlement and card under X11
+        shell: bash
+        run: |
+          python -m unittest discover -s tests -p "test_assistant_growth.py" -v
+          xvfb-run -a -s "-screen 0 1280x800x24" env QT_QPA_PLATFORM=xcb \
+            python -m unittest discover -s tests -p "test_assistant_growth_qt.py" -v
+      - name: Exercise exploration settlement and card under X11
+        shell: bash
+        run: |
+          python -m unittest discover -s tests -p "test_assistant_exploration.py" -v
+          xvfb-run -a -s "-screen 0 1280x800x24" env QT_QPA_PLATFORM=xcb \
+            python -m unittest discover -s tests -p "test_assistant_exploration_qt.py" -v
+      - name: Verify local mood policy and native animation boundary
+        run: |
+          python -m unittest discover -s tests -p "test_assistant_autonomy.py" -v
+          python -m unittest discover -s tests -p "test_assistant_autonomy_state.py" -v
+      - name: Verify real Kitty wardrobe frames and preset preview under X11
+        shell: bash
+        run: |
+          python -m unittest discover -s tests -p "test_assistant_wardrobe.py" -v
+          xvfb-run -a -s "-screen 0 1280x800x24" env QT_QPA_PLATFORM=xcb \
+            python -m unittest discover -s tests -p "test_assistant_wardrobe_qt.py" -v
+          xvfb-run -a -s "-screen 0 1280x800x24" env QT_QPA_PLATFORM=xcb \
+            python -m unittest discover -s tests -p "test_assistant_custom_role_integration_qt.py" -v
+      - name: Verify role-specific local model routing under X11
+        shell: bash
+        run: |
+          python -m unittest discover -s tests -p "test_assistant_model_routing.py" -v
+          xvfb-run -a -s "-screen 0 1280x800x24" env QT_QPA_PLATFORM=xcb \
+            python -m unittest discover -s tests -p "test_assistant_setup_qt.py" -v
+      - name: Verify user-approved screenshot protocol and actual X11 capture
+        shell: bash
+        run: |
+          python -m unittest discover -s tests -p "test_assistant_screen.py" -v
+          xvfb-run -a -s "-screen 0 1280x800x24" env QT_QPA_PLATFORM=xcb \
+            python -m unittest discover -s tests -p "test_assistant_screen_qt.py" -v
+      - name: Verify one-shot desktop action approvals and native X11 launch
+        shell: bash
+        run: |
+          python -m unittest discover -s tests -p "test_assistant_desktop_actions.py" -v
+          xvfb-run -a -s "-screen 0 1280x800x24" env QT_QPA_PLATFORM=xcb \
+            python -m unittest discover -s tests -p "test_assistant_desktop_actions_qt.py" -v
+          xvfb-run -a -s "-screen 0 1280x800x24" env DYBERPET_DESKTOP_INTEGRATION=1 \
+            python -m unittest discover -s tests -p "test_assistant_desktop_actions_integration.py" -v
+      - name: Verify native multi-role companion windows under X11
+        shell: bash
+        run: |
+          xvfb-run -a -s "-screen 0 1280x800x24" env QT_QPA_PLATFORM=xcb \
+            python -m unittest discover -s tests -p "test_assistant_companion_group_qt.py" -v
+      - name: Verify R1 user guide and portable package documentation
+        run: python -m unittest discover -s tests -p "test_r1_release_packaging.py" -v
+      - name: Verify room layout persistence, real sprite preview and collectibles under X11
+        shell: bash
+        run: |
+          python -m unittest discover -s tests -p "test_assistant_room.py" -v
+          python -m unittest discover -s tests -p "test_assistant_social.py" -v
+          xvfb-run -a -s "-screen 0 1280x800x24" env QT_QPA_PLATFORM=xcb \
+            DYBERPET_ROOM_EVIDENCE="$RUNNER_TEMP/r1-g2-evidence/room-bundled-roles.png" \
+            DYBERPET_SOCIAL_EVIDENCE="$RUNNER_TEMP/r1-g3-evidence/room-partner-event.png" \
+            python -m unittest discover -s tests -p "test_assistant_room_qt.py" -v
+      - name: Run 90-second R1 multi-role room performance soak
+        shell: bash
+        run: |
+          xvfb-run -a -s "-screen 0 1280x800x24" env QT_QPA_PLATFORM=xcb \
+            DYBERPET_R1_PERF_SECONDS=90 \
+            DYBERPET_R1_PERF_REPORT="$RUNNER_TEMP/r1-h-performance/linux-x11-soak.json" \
+            python -m unittest discover -s tests -p "test_assistant_r1_performance_qt.py" -v
+      - name: Preserve R1-H Linux performance report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: R1-H-performance-Linux-X11
+          path: ${{ runner.temp }}/r1-h-performance/linux-x11-soak.json
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Preserve actual room window evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: R1-G2-room-window-X11
+          path: ${{ runner.temp }}/r1-g2-evidence/room-bundled-roles.png
+          if-no-files-found: error
+          retention-days: 14
+      - name: Preserve actual room partner interaction evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: R1-G3-partner-event-X11
+          path: ${{ runner.temp }}/r1-g3-evidence/room-partner-event.png
+          if-no-files-found: error
+          retention-days: 14
       - name: Start actual character management GUI under X11
         shell: bash
         run: |
@@ -174,8 +425,8 @@ jobs:
           cache-dependency-path: requirements-linux-portable.txt
       - name: Install X11 runtime and Linux Qt dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y xvfb xauth libxcb1 libx11-xcb1 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-xinerama0 libxcb-xfixes0 libxcb-shape0 libxcb-sync1 libxkbcommon-x11-0 libxrender1 libxi6 libxext6 libfontconfig1 libdbus-1-3 libglib2.0-0 libgl1 libegl1 libopengl0 libespeak1
+          timeout 8m sudo apt-get update -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30
+          timeout 8m sudo apt-get install -y xvfb xauth libxcb1 libx11-xcb1 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-xinerama0 libxcb-xfixes0 libxcb-shape0 libxcb-sync1 libxkbcommon-x11-0 libxrender1 libxi6 libxext6 libfontconfig1 libdbus-1-3 libglib2.0-0 libgl1 libegl1 libopengl0 libespeak1 espeak-ng
       - name: Install application/build dependencies
         run: python -m pip install -r requirements-linux-portable.txt
       - name: Build frozen Linux onedir candidate with real X11 available

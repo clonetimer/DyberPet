@@ -41,7 +41,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-24.04, windows-latest]
         python: ["3.9", "3.11"]
     runs-on: ${{ matrix.os }}
     steps:
@@ -73,10 +73,20 @@ jobs:
           python-version: "3.11"
       - name: Install PySide6
         run: python -m pip install "PySide6==6.5.2"
-      - name: Test actual assistant UI offscreen
+      - name: Run full assistant Qt regression and 60-second R1 desktop soak
         env:
           QT_QPA_PLATFORM: offscreen
-        run: python -m unittest discover -s tests -p "test_assistant_qt.py" -v
+          DYBERPET_R1_PERF_SECONDS: "60"
+          DYBERPET_R1_PERF_REPORT: ${{ runner.temp }}\r1-h-windows-soak.json
+        run: python -m unittest discover -s tests -p "test_assistant_*qt.py" -v
+      - name: Preserve R1-H Windows performance report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: R1-H-performance-Windows-Qt
+          path: ${{ runner.temp }}\r1-h-windows-soak.json
+          if-no-files-found: warn
+          retention-days: 14
 
   ppl-real-contract:
     runs-on: ubuntu-latest
