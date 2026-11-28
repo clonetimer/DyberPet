@@ -10,7 +10,7 @@ from .room_state import (COLS,ROWS,THEMES,FURNITURE,RoomError,default_room,read_
                          place,remove_at,owned_collectibles,set_display,save_room)
 from .exploration import ROUTES,ExplorationError
 from .growth import GrowthError
-from .companion_assets import CompanionError,load_idle
+from .companion_assets import CompanionError,load_idle,installed_roles
 
 W,H = 720,420
 GRID = QRectF(36,132,648,180)
@@ -85,7 +85,7 @@ class RoomCanvas(QWidget):
         # Authored vector primitives are independent decorative assets, not
         # third-party sprite edits. Furniture fits one editable cell.
         rect,ellipse = self._rect,self._ellipse
-        ellipse(p,x-41,y+19,82,10,"#795d5040")
+        ellipse(p,x-41,y+19,82,10,"#40795d50")
         if item=="sofa":
             rect(p,x-43,y-23,86,41,"#72949a",9,"#4e7078")
             rect(p,x-33,y-14,66,29,"#a8c4c3",7)
@@ -199,7 +199,7 @@ class RoomCanvas(QWidget):
                 else:
                     picture=cached[1]
                 cx=W*(i+1)/(len(self.arts)+1)
-                self._ellipse(p,cx-28,391,56,10,"#6a51494f")
+                self._ellipse(p,cx-28,391,56,10,"#4f6a5149")
                 p.drawPixmap(round(cx-picture.width()/2),390-picture.height(),picture)
                 p.setFont(QFont("",9))
                 p.setPen(_color(THEMES[self.room["theme"]][4]))
@@ -215,12 +215,16 @@ class RoomCanvas(QWidget):
 
 
 class RoomDialog(QDialog):
-    def __init__(self,store,root,roles,group_arts=(),parent=None):
+    def __init__(self,store,root,roles,group_arts=(),parent=None,*,collection_roles=None):
         super().__init__(parent)
         self.setWindowTitle("我的房间")
         self.resize(760,640)
         self._store=store
-        self._roles=tuple(dict.fromkeys(roles))
+        self._roles=tuple(dict.fromkeys(roles))[:3]
+        # A shared home should keep all installed roles' earned collections
+        # even if their owners are not currently in the visiting ensemble.
+        catalogue = self._roles if collection_roles is None else collection_roles
+        self._collection_roles=tuple(installed_roles(root,catalogue,None))
         self.saved=False
         self._valid=True
         notes=[]
@@ -231,7 +235,7 @@ class RoomDialog(QDialog):
             self._valid=False
             notes.append(str(exc))
         try:
-            self.owned=owned_collectibles(store().taskData,self._roles)
+            self.owned=owned_collectibles(store().taskData,self._collection_roles)
         except (GrowthError,ExplorationError,OSError,TypeError,ValueError) as exc:
             self.owned={}
             notes.append("收藏暂不可用："+str(exc))
@@ -349,7 +353,7 @@ class RoomDialog(QDialog):
         if not self._valid:
             return
         try:
-            self.room=save_room(self._store(),self.room,self._roles)
+            self.room=save_room(self._store(),self.room,self._collection_roles)
         except (RoomError,GrowthError,ExplorationError,OSError,TypeError,ValueError) as exc:
             self.status.setText("房间未保存："+str(exc))
             return

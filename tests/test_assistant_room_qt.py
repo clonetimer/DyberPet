@@ -92,6 +92,51 @@ class RoomQtTests(unittest.TestCase):
         self.assertNotIn(KEY,self.data)
         self.assertFalse(dialog.canvas._timer.isActive())
 
+    def test_saved_collectible_survives_visitor_change(self):
+        from tools.install_native_role import install_native_folder
+        from DyberPet.assistant.room_ui import RoomDialog
+        from DyberPet.assistant.growth import Completion,record_completion
+        from DyberPet.assistant.exploration import depart,claim
+        other="PersonalGenshinNahida"
+        install_native_folder(Path(self.temp.name)/"native",self.roles,role_folder=other)
+        now=1795840000
+        record_completion(self.store,Completion("xp",other,"focus",25,"2026-11-28"))
+        trip=depart(self.store,other,"park",now)
+        claim(self.store,other,trip["id"],now+900)
+        dialog=RoomDialog(lambda:self.store,self.roles,[self.role],
+                          collection_roles=[self.role,other])
+        self.addCleanup(self.dispose,dialog)
+        self.assertEqual(dialog.collection.count(),1)
+        self.assertEqual([a.role for a in dialog.canvas.arts],[self.role])
+        dialog.add_display.click()
+        dialog.save_button.click()
+        self.assertTrue(dialog.saved)
+        reopened=RoomDialog(lambda:self.store,self.roles,[other],
+                            collection_roles=[self.role,other])
+        self.addCleanup(self.dispose,reopened)
+        self.assertEqual(reopened.display.count(),1)
+        self.assertIn(other,reopened.display.item(0).text())
+        self.assertNotIn("不可用",reopened.display.item(0).text())
+        reopened.save_button.click()
+        self.assertTrue(reopened.saved)
+
+    def test_render_bundled_native_roles_room_evidence(self):
+        from DyberPet.assistant.room_ui import RoomDialog
+        root=Path(__file__).resolve().parents[1]/"res"/"role"
+        dialog=RoomDialog(lambda:self.store,root,["Kitty","ChrisKitty"])
+        self.addCleanup(self.dispose,dialog)
+        self.assertEqual([art.role for art in dialog.canvas.arts],["Kitty","ChrisKitty"])
+        dialog.show()
+        QTest.qWait(120)
+        pixmap=dialog.grab()
+        self.assertFalse(pixmap.isNull())
+        self.assertEqual(set(dialog.canvas._frames),{"Kitty","ChrisKitty"})
+        target=os.environ.get("DYBERPET_ROOM_EVIDENCE")
+        if target:
+            path=Path(target)
+            path.parent.mkdir(parents=True,exist_ok=True)
+            self.assertTrue(pixmap.save(str(path),"PNG"))
+
     def test_display_only_real_claimed_item_and_restore(self):
         from DyberPet.assistant.growth import Completion,record_completion
         from DyberPet.assistant.exploration import depart,claim

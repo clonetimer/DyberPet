@@ -1464,7 +1464,7 @@ class PetWidget(QWidget):
         members = (self.curr_pet_name,*self._companion_group.windows)
         art = tuple(window.art for window in self._companion_group.windows.values())
         dialog = RoomDialog(lambda:settings.task_data,Path(basedir)/"res"/"role",
-                            members,art,self)
+                            members,art,self,collection_roles=tuple(self.pets))
         self._room_dialog = dialog
         try:
             dialog.exec()
