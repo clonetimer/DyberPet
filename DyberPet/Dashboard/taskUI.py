@@ -12,6 +12,7 @@ from PySide6.QtGui import QDesktopServices, QIcon, QImage
 from PySide6.QtWidgets import QWidget, QLabel, QApplication, QSpacerItem, QSizePolicy, QHBoxLayout
 
 from .dashboard_widgets import FocusPanel, ProgressPanel, TaskPanel
+from DyberPet.assistant.growth_ui import GrowthPanel
 
 import DyberPet.settings as settings
 import os
@@ -52,6 +53,8 @@ class taskInterface(ScrollArea):
         self.headerLayout.addItem(spacerItem2)
         #self.panelLabel = QLabel(self.tr("Daily Tasks"), self)
 
+        self.growthPanel = GrowthPanel(lambda: settings.task_data.taskData,
+                                       lambda: settings.petname, self.scrollWidget)
         self.focusPanel = FocusPanel(sizeHintdb, self.scrollWidget)
         self.progressPanel = ProgressPanel(sizeHintdb, self.scrollWidget)
         self.taskPanel = TaskPanel(sizeHintdb, self.scrollWidget)
@@ -80,6 +83,7 @@ class taskInterface(ScrollArea):
         self.expandLayout.setSpacing(28)
         self.expandLayout.setContentsMargins(70, 10, 70, 0)
 
+        self.expandLayout.addWidget(self.growthPanel)
         self.expandLayout.addWidget(self.focusPanel)
         self.expandLayout.addWidget(self.progressPanel)
         self.expandLayout.addWidget(self.taskPanel)
@@ -109,7 +113,9 @@ class taskInterface(ScrollArea):
         title = self.tr("Daily Task Guide")
         content = self.tr("""Daily Task Panel is the place you finish task to get Coin reward.
 
-From top to bottom, there are 3 widgets:
+角色成长 / Character Growth: complete a focus interval to earn XP for the character active at the start. XP does not change coin rewards.
+
+The existing three task widgets:
 ⏺ Focus Session
     - Focus on your work/study for a certain amount of time to get rewards.
     - You can either set a period or use Pomodoro.

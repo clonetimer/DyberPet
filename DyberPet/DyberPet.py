@@ -36,6 +36,7 @@ from DyberPet.assistant.desktop_presence import (
 )
 
 from DyberPet.assistant.presentation_policy import windows_fullscreen_on_monitor
+from DyberPet.assistant.growth import FocusGrowthTracker, GrowthError, record_completion
 
 # initialize settings
 import DyberPet.settings as settings
@@ -395,6 +396,8 @@ class PetWidget(QWidget):
     single_pomo_done = Signal(name="single_pomo_done")
     # Status provenance for Doro; original completion signals remain intact.
     task_phase_changed = Signal(str, name="task_phase_changed")
+    growth_feedback = Signal(str)
+    show_growth = Signal()
 
     refresh_acts = Signal(name='refresh_acts')
 
@@ -408,6 +411,7 @@ class PetWidget(QWidget):
         super(PetWidget, self).__init__(parent) #, flags=Qt.WindowFlags())
         self.pets = settings.pets
         self._doro_live2d_active = False
+        self._growth_tracker = FocusGrowthTracker()
         if curr_pet_name is None:
             self.curr_pet_name = settings.default_pet
         else:
@@ -1255,6 +1259,7 @@ class PetWidget(QWidget):
         self._sync_presentation_actions()
         self.StatMenu.addActions([
             Action(FIF.EDIT, self.tr("与角色快速聊天"), triggered=self._show_quick_chat),
+            Action(QIcon(), self.tr("角色成长记录"), triggered=self._show_growth_panel),
             self._click_through_action,
             self._perch_action,
             Action(QIcon(), self.tr("回到桌面右下角"), triggered=self._return_to_desktop_corner),
@@ -1278,6 +1283,9 @@ class PetWidget(QWidget):
 
     def _show_pet_assistant(self):
         self._open_pet_assistant(compact=False)
+
+    def _show_growth_panel(self):
+        self.show_growth.emit()
 
     def _show_quick_chat(self):
         self._open_pet_assistant(compact=True)
@@ -1836,7 +1844,20 @@ class PetWidget(QWidget):
         self.fv_updated.emit(fv, fv_lvl)
 
 
+    def _record_growth_phase(self, status, timeleft):
+        role = None if self._doro_live2d_active else self.curr_pet_name
+        completed = self._growth_tracker.transition(status, timeleft, role)
+        if completed is None:
+            return
+        try:
+            if record_completion(settings.task_data, completed):
+                self.growth_feedback.emit(
+                    "{} 获得 {} XP（完成计时）".format(completed.role, completed.minutes))
+        except (OSError, GrowthError, TypeError, ValueError) as exc:
+            self.growth_feedback.emit("成长记录未保存：" + str(exc))
+
     def _change_time(self, status, timeleft):
+        self._record_growth_phase(status, timeleft)
         if status in ('tomato_start', 'tomato_rest', 'tomato_end',
                       'tomato_cencel', 'focus_start', 'focus_end',
                       'focus_cancel'):

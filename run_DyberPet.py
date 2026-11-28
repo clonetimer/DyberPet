@@ -206,6 +206,13 @@ class DyberPetApp(QApplication):
         # This runs PetWidget's existing flush/stop/close path.
         self.p.quit()
 
+    def _show_growth_dashboard(self):
+        self.board.taskInterface.growthPanel.refresh()
+        self.board.switchTo(self.board.taskInterface)
+        self.board.show()
+        self.board.raise_()
+        self.board.activateWindow()
+
     def __connectSignalToSlot(self):
         # Main Widget - others
         self.p.setup_notification.connect(self.note.setup_notification)
@@ -259,6 +266,9 @@ class DyberPetApp(QApplication):
         self.p.addCoins.connect(self.board.backpackInterface.addCoins)
 
         # Tasks and Timer
+        self.p.show_growth.connect(self._show_growth_dashboard)
+        self.p.growth_feedback.connect(self.board.taskInterface.growthPanel.report)
+        self.p.change_note.connect(self.board.taskInterface.growthPanel.refresh)
         self.board.taskInterface.focusPanel.start_pomodoro.connect(self.p.run_tomato)
         self.board.taskInterface.focusPanel.cancel_pomodoro.connect(self.p.cancel_tomato)
         self.board.taskInterface.focusPanel.start_focus.connect(self.p.run_focus)
