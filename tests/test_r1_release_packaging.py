@@ -28,7 +28,8 @@ class R1ReleasePackagingTests(unittest.TestCase):
     def test_user_guide_preserves_known_runtime_boundaries(self):
         guide=(ROOT/"docs/r1-user-guide-zh.md").read_text(encoding="utf-8")
         for term in ("最多两位轻量陪伴角色","独立 Live2D","默认关闭",
-                     "本机回环地址","不开放任意 Shell","虚拟机"):
+                     "本机回环地址","不开放任意 Shell","虚拟机",
+                     "~/.config/DyberPet/data/","%APPDATA%/DyberPet/assistant.json"):
             self.assertIn(term,guide)
 
 

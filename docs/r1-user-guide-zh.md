@@ -78,7 +78,7 @@
 
 - 游戏数据、角色成长、探索、房间和伙伴关系保存在本地存档中。升级前使用应用内备份功能，并额外备份自己导入的 `res/role` 角色目录。
 - Windows 便携目录中的 `data/` 保存游戏数据；助手模型偏好另存在 `%APPDATA%/DyberPet/assistant.json`。
-- Linux 游戏数据位于 `~/.config/DyberPet/DyberPet/data/`；助手模型偏好位于 `~/.config/DyberPet/assistant.json`。
+- Linux 游戏数据位于 `~/.config/DyberPet/data/`；助手模型偏好位于 `~/.config/DyberPet/assistant.json`。
 - 升级时先退出程序，备份上述存档和自定义角色，再解压到新目录。不要用空白目录覆盖唯一一份旧存档；将自己的角色目录迁移到新版本的 `res/role/`。
 - 不要把整个旧 `res/` 覆盖到新版本，以免回退程序自带的素材和配置。
 
