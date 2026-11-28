@@ -30,6 +30,9 @@ from DyberPet.assistant.character_motion import style_for, GROUND
 from DyberPet.assistant.speech_sync import available_talk_action
 from DyberPet.assistant.interaction_sync import available_interaction_action
 from DyberPet.assistant.preferences import load as load_assistant_preferences
+from DyberPet.assistant.desktop_presence import (
+    DesktopPresence, bottom_right_position, set_flag_preserving_window,
+)
 
 # initialize settings
 import DyberPet.settings as settings
@@ -409,6 +412,12 @@ class PetWidget(QWidget):
 
         self.image = None
         self.tray = None
+        # Presence is session-only; users must never restart into a locked-out pet.
+        self._desktop_presence = DesktopPresence(
+            self, self._presence_tray_available,
+            lambda: QApplication.platformName().lower() in ("windows", "xcb"))
+        self._desktop_presence.changed.connect(self._sync_presence_action)
+        self._click_through_action = None
 
         # 鼠标拖拽初始属性
         self.is_follow_mouse = False
@@ -662,22 +671,53 @@ class PetWidget(QWidget):
         self.mouse_drag_pos = self.pos()
 
     def ontop_update(self):
-        if settings.on_top_hint:
-            if platform == 'win32':
-                self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.SubWindow | Qt.NoDropShadowWindowHint)
-            else:
-                # SubWindow not work in MacOS
-                self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.NoDropShadowWindowHint)
-        else:
-            if platform == 'win32':
-                self.setWindowFlags(Qt.FramelessWindowHint | Qt.SubWindow | Qt.NoDropShadowWindowHint)
-            else:
-                # SubWindow not work in MacOS
-                self.setWindowFlags(Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint)
-                
+        # Changing only the top-most flag preserves input transparency and
+        # must not reveal a deliberately hidden window (e.g. alternate engine).
+        set_flag_preserving_window(self, Qt.WindowStaysOnTopHint,
+                                   bool(settings.on_top_hint))
         self.setAutoFillBackground(False)
         self.setAttribute(Qt.WA_TranslucentBackground, True)
-        self.show()
+
+    def _presence_tray_available(self):
+        return bool(self.tray is not None and self.tray.isVisible()
+                    and QSystemTrayIcon.isSystemTrayAvailable())
+
+    def _sync_presence_action(self, enabled):
+        if self._click_through_action is not None:
+            self._click_through_action.setChecked(enabled)
+
+    def _toggle_desktop_click_through(self, checked):
+        if checked and (self.is_follow_mouse or settings.draging):
+            self._sync_presence_action(self._desktop_presence.enabled)
+            return
+        accepted = self._desktop_presence.set_click_through(checked)
+        self._sync_presence_action(self._desktop_presence.enabled)
+        if checked and not accepted:
+            QMessageBox.information(
+                self, self.tr("桌面陪伴"),
+                self.tr("鼠标穿透需要 Windows/X11 和可用的系统托盘，以便恢复互动。"))
+
+    def _presence_tray_activated(self, reason):
+        if reason == QSystemTrayIcon.DoubleClick and self._desktop_presence.enabled:
+            self._desktop_presence.set_click_through(False)
+
+    def _return_to_desktop_corner(self):
+        """One-shot recall, not a permanent dock or an animation reset."""
+        if self.is_follow_mouse or settings.draging:
+            return
+        screen = (QApplication.screenAt(self.frameGeometry().center())
+                  or self.screen() or QApplication.primaryScreen())
+        if screen is None:
+            return
+        area = screen.availableGeometry()
+        if area.isEmpty():
+            return
+        self.current_screen = area
+        settings.current_screen = screen
+        self.screen_geo = area
+        self.screen_width, self.screen_height = area.width(), area.height()
+        self.floor_pos = area.y() + area.height() - self.height()
+        self.move(bottom_right_position(area, self.size()))
 
 
     def _init_ui(self):
@@ -1052,6 +1092,15 @@ class PetWidget(QWidget):
         ])
         self.StatMenu.addSeparator()
 
+        self._click_through_action = Action(QIcon(), self.tr("鼠标穿透（托盘恢复）"))
+        self._click_through_action.setCheckable(True)
+        self._click_through_action.setChecked(self._desktop_presence.enabled)
+        self._click_through_action.triggered.connect(self._toggle_desktop_click_through)
+        self.StatMenu.addActions([
+            self._click_through_action,
+            Action(QIcon(), self.tr("回到桌面右下角"), triggered=self._return_to_desktop_corner),
+        ])
+        self.StatMenu.addSeparator()
         self.StatMenu.addMenu(self.act_menu)
         self.StatMenu.addMenu(self.companion_menu)
         self.StatMenu.addMenu(self.change_menu)
@@ -1467,6 +1516,7 @@ class PetWidget(QWidget):
         """
         if self.tray is None:
             self.tray = SystemTray(self.StatMenu, self) #QSystemTrayIcon(self)
+            self.tray.activated.connect(self._presence_tray_activated)
             self.tray.setIcon(QIcon(os.path.join(basedir, 'res/icons/icon.png')))
             self.tray.show()
         else:

@@ -51,6 +51,8 @@ on:
       - "tests/test_pet_pointer_gestures.py"
       - "DyberPet/modules.py"
       - "DyberPet/DyberPet.py"
+      - "DyberPet/assistant/desktop_presence.py"
+      - "tests/test_assistant_desktop_presence_qt.py"
       - "tests/test_qchibi_pose_geometry.py"
       - "tests/test_qchibi_native_threeview.py"
       - "tests/test_character_catalog_search.py"
@@ -226,6 +228,12 @@ jobs:
           xvfb-run -a -s "-screen 0 1280x800x24" env \
             HOME="$RUNNER_TEMP/dyberpet-linux-home" QT_QPA_PLATFORM=xcb \
             python -m unittest discover -s tests -p "test_assistant_qt.py" -v
+      - name: Exercise desktop presence window flags and recall geometry under X11
+        shell: bash
+        run: |
+          xvfb-run -a -s "-screen 0 1280x800x24" env \
+            HOME="$RUNNER_TEMP/dyberpet-linux-home" QT_QPA_PLATFORM=xcb \
+            python -m unittest discover -s tests -p "test_assistant_desktop_presence_qt.py" -v
       - name: Start actual character management GUI under X11
         shell: bash
         run: |
