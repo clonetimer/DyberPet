@@ -188,7 +188,7 @@ class ScreenCaptureDialog(QDialog):
     def _show_png(self):
         width,height = png_dimensions(self._png)
         picture = QPixmap()
-        if not picture.loadFromData(self._png,"PNG"):
+        if not picture.loadFromData(self._png):
             raise ValueError("无法预览本次截图")
         self.preview.setPixmap(picture.scaled(self.preview.size(),Qt.AspectRatioMode.KeepAspectRatio,
                                               Qt.TransformationMode.SmoothTransformation))
@@ -200,7 +200,7 @@ class ScreenCaptureDialog(QDialog):
     def crop(self, rect):
         if not self._png:
             return
-        image = QImage.fromData(self._png,"PNG")
+        image = QImage.fromData(self._png)
         bounds = QRect(round(rect.x()*image.width()),round(rect.y()*image.height()),
                        round(rect.width()*image.width()),round(rect.height()*image.height()))
         bounds = bounds.intersected(image.rect())

@@ -1482,9 +1482,14 @@ class PetAssistantDialog(QDialog):
                 self.audio_settings.status_label.setText("设备与音色读取未完成：" + detail)
             elif self._activity_kind == "audio_probe":
                 self.audio_settings.status_label.setText("麦克风测试未完成：" + detail)
-            elif self._activity_kind == "screen_analysis" and self._screen_result_dialog is not None:
-                self._screen_result_dialog.status.setText(
-                    "分析失败；请确认所选模型支持图像输入。" + detail)
+            elif self._activity_kind == "screen_analysis":
+                # Screen failures must not enter the ordinary chat transcript,
+                # even if a server or decoder returns unexpected details.
+                message = "屏幕分析失败；请检查本地服务及模型是否支持图像输入。"
+                self.status.setText(message)
+                if self._screen_result_dialog is not None:
+                    self._screen_result_dialog.status.setText(message)
+                return
             elif self._activity_kind == "chat" and not self.message.text().strip():
                 self.message.setText(self._request_text)
         self._scoped_job_error(detail, self._job_generation)

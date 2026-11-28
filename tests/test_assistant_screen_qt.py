@@ -87,6 +87,75 @@ class ScreenQtTests(unittest.TestCase):
             widget.deleteLater()
             QCoreApplication.sendPostedEvents(None,QEvent.Type.DeferredDelete)
 
+    def test_close_result_stops_actual_inflight_screenshot_and_discards_late_text(self):
+        from DyberPet.assistant.ui import PetAssistantDialog
+        from DyberPet.assistant.preferences import defaults
+        from DyberPet.assistant.screen_ui import encode_capture
+        from DyberPet.assistant.screen_context import ScreenApproval
+        arrived, disconnected = threading.Event(), threading.Event()
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                self.rfile.read(int(self.headers["Content-Length"]))
+                self.send_response(200)
+                self.send_header("Content-Type","text/event-stream")
+                self.end_headers()
+                self.wfile.write(b'data: {"choices":[{"delta":{"content":"PRIVATE-SCREEN"}}]}\n\n')
+                self.wfile.flush()
+                arrived.set()
+                self.connection.settimeout(3)
+                try:
+                    if self.connection.recv(1) == b"":
+                        disconnected.set()
+                except ConnectionResetError:
+                    disconnected.set()
+                except OSError:
+                    pass
+            def log_message(self,*args):
+                pass
+        server = ThreadingHTTPServer(("127.0.0.1",0),Handler)
+        worker = threading.Thread(target=lambda:server.serve_forever(poll_interval=.01),daemon=True)
+        worker.start()
+        try:
+            with tempfile.TemporaryDirectory() as td, patch(
+                    "DyberPet.assistant.ui.load_preferences",side_effect=defaults):
+                root = Path(td)
+                dialog = PetAssistantDialog("CustomRole",root/"files",store_path=root/"history.sqlite3")
+                try:
+                    dialog.llm_endpoint.setText("http://127.0.0.1:"+str(server.server_port))
+                    dialog.llm_model.setText("vision")
+                    image = QImage(50,40,QImage.Format.Format_RGB888)
+                    image.fill(QColor("blue"))
+                    approval = ScreenApproval.create(dialog._screen_scope(),"test",encode_capture(image))
+                    self.assertTrue(dialog._start_screen_analysis(approval))
+                    for _ in range(300):
+                        if (arrived.is_set() and dialog._screen_result_dialog is not None
+                                and "PRIVATE-SCREEN" in dialog._screen_result_dialog.result.toPlainText()):
+                            break
+                        QTest.qWait(10)
+                    self.assertTrue(arrived.is_set())
+                    self.assertIn("PRIVATE-SCREEN",dialog._screen_result_dialog.result.toPlainText())
+                    dialog._screen_result_dialog.reject()
+                    for _ in range(300):
+                        if dialog._job is None and disconnected.is_set():
+                            break
+                        QTest.qWait(10)
+                    self.assertIsNone(dialog._screen_result_dialog)
+                    self.assertIsNone(dialog._job)
+                    self.assertTrue(disconnected.is_set())
+                    self.assertNotIn("PRIVATE-SCREEN",dialog.chat_log.toPlainText())
+                    self.assertEqual(dialog._conversation_store.recent_messages("CustomRole"),[])
+                finally:
+                    dialog.close()
+                    if dialog._job is not None:
+                        dialog._job.wait(3000)
+                        QTest.qWait(20)
+                    dialog.deleteLater()
+                    QCoreApplication.sendPostedEvents(None,QEvent.Type.DeferredDelete)
+        finally:
+            server.shutdown()
+            server.server_close()
+            worker.join(timeout=2)
+
     def test_actual_assistant_screen_reply_is_temporary_and_role_bound(self):
         from DyberPet.assistant.ui import PetAssistantDialog
         from DyberPet.assistant.preferences import defaults
