@@ -64,6 +64,10 @@ on:
       - "DyberPet/assistant/social_state.py"
       - "tests/test_assistant_social.py"
       - "tests/test_assistant_room*.py"
+      - "docs/r1-user-guide-zh.md"
+      - "docs/r1-release-candidate.md"
+      - "tests/test_r1_release_packaging.py"
+      - "tools/build_linux_portable.sh"
       - "tests/test_assistant_r1_performance_qt.py"
       - "tools/r1_performance_audit.py"
       - "DyberPet/assistant/action_runtime.py"
@@ -323,6 +327,8 @@ jobs:
         run: |
           xvfb-run -a -s "-screen 0 1280x800x24" env QT_QPA_PLATFORM=xcb \
             python -m unittest discover -s tests -p "test_assistant_companion_group_qt.py" -v
+      - name: Verify R1 user guide and portable package documentation
+        run: python -m unittest discover -s tests -p "test_r1_release_packaging.py" -v
       - name: Verify room layout persistence, real sprite preview and collectibles under X11
         shell: bash
         run: |

@@ -37,6 +37,8 @@ Copy-Item -LiteralPath (Join-Path $root "docs/qchibi_threeview_gate.md") -Destin
 Copy-Item -LiteralPath (Join-Path $root "docs/personal_character_install.md") -Destination (Join-Path $package "PERSONAL_CHARACTER_GUIDE.md")
 Copy-Item -LiteralPath (Join-Path $root "docs/guga_doro_personal_install.md") -Destination (Join-Path $package "GUGA_DORO_GUIDE.md")
 Copy-Item -LiteralPath (Join-Path $root "docs/original_chibi_starter.md") -Destination (Join-Path $package "ORIGINAL_MASCOT_GUIDE.md")
+Copy-Item -LiteralPath (Join-Path $root "docs/r1-user-guide-zh.md") -Destination (Join-Path $package "R1_USER_GUIDE_ZH.md")
+Copy-Item -LiteralPath (Join-Path $root "docs/r1-release-candidate.md") -Destination (Join-Path $package "R1_RELEASE_CANDIDATE.md")
 $commit = (git rev-parse HEAD).Trim()
 $meta = @{candidate="portable-ci-review";source_commit=$commit;note="Not an official release; no unverified third-party character or voice packs.";optional_services=@("LM Studio localhost","PPL Character Governance localhost");voice="Vosk language model provided separately by user"} | ConvertTo-Json -Depth 4
 [System.IO.File]::WriteAllText((Join-Path $package "BUILD_INFO.json"), $meta, (New-Object System.Text.UTF8Encoding($false)))

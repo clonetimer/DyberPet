@@ -13,7 +13,7 @@ R1-A 的 AI 运行时基线由 PR #99 单独收口。本分支基于其当前 he
 | R1-E | 分层换装与兼容 | E1/E2/E3 五条 CI 全绿；E3 head d5f4b05；真实二创视觉待验 |
 | R1-F | 感知、多模型、受控操作 | F1/F2/F3 三条相关 CI 全绿；F3 head 6572570 |
 | R1-G | 多角色、房间、社交 | G1/G2/G3 head a1a5bed 五条 CI 全绿，真实房间/互动截图已生成 |
-| R1-H | 性能与正式交付 | H1 三角色 60/90 秒跨平台 Qt soak 已接入，待新 head CI；H2 主干整合/用户交付待进行 |
+| R1-H | 性能与正式交付 | H1 Windows 60s/Linux X11 90s soak 与双便携构建全部 PASS；H2 中文使用指南、候选说明随包交付，主干整合待看护侧 |
 
 ## R1-B1 使用方法
 
@@ -174,3 +174,20 @@ G3 补强：三角色交叉次序采用淡出换位而非相互穿过，连续�
 R1-G3 exact head a1a5bed 五条 CI 全绿，Windows 工件 15268592405、Linux 冻结包 15268687982、房间截图 15268640745、互动截图 15268322729 均已生成。H1 新增跨平台 Qt 测试与报告，Linux X11、Windows Qt GUI、Windows 便携构建及助手矩阵均接入；新 head 未验收。后续 H2 完整 PR 堆栈核对、主干合并由看护侧决定、正式候选版本/安装指南/升级与回滚说明。独立 Live2D 的多角色/房间统一运行时仍非 H1 范围。
 
 H1 首轮 Windows soak 暴露的是测试清理顺序错误：owner QWidget 删除了子 group QTimer 后，测试仍读取 QTimer 状态。已调整为先采集 room/group timer stopped 事实、再删除 owner，并清空测试临时 art 引用。该首轮不作为 H1 PASS；性能阈值须以修正后新 head 的 JSON 报告为准。
+
+### R1-H1 实际 CI 性能数据（head 1c74ba8，修正 teardown harness 后）
+
+| 指标 | Windows Qt 60s | Linux X11 90s | 门槛 |
+|---|---:|---:|---:|
+| CPU 单核占用 | 1.46% | 1.70% | ≤90% |
+| RSS 增长 | +0.19 MiB | +0.28 MiB | ≤128 MiB |
+| group tick p95 | 0.192 ms | 0.248 ms | ≤20 ms |
+| companion draw p95 | 0.066 ms | 0.080 ms | ≤40 ms |
+| room paint p95 | 1.033 ms | 0.964 ms | ≤60 ms |
+| UI timer lag p95 | 28.752 ms | 1.328 ms | ≤250 ms |
+
+Windows run 46160924592、Linux run 46160924606；两份 JSON 工件分别为 15269388606/15269507456。两平台完成 3 次房间开关；Windows 完成 3 次、Linux 4 次伙伴互动。此性能数据只代表 GitHub CI 虚拟机与 Kitty/ChrisKitty/临时第三角色的默认动作样本，不能替代用户真实 GPU、多屏、1000+帧角色和过夜测试。
+
+### R1-H2 用户文档与候选包
+
+新增 `docs/r1-user-guide-zh.md` 和 `docs/r1-release-candidate.md`，Windows/Linux 两个便携包均将其复制为 `R1_USER_GUIDE_ZH.md` 与 `R1_RELEASE_CANDIDATE.md`。用户指南覆盖安装、角色导入、多角色、装扮、房间、互动、本地模型、截图隐私、桌面授权和数据升级；候选说明列出性能证据、工件、限制和主干依赖状态。文档打包回归接入 Windows/Linux 构建。H2 新 head CI 待验；主干仍为 7d9a740，未自行合并/打 tag。
