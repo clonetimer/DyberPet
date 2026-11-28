@@ -286,6 +286,80 @@ class AssistantSetupQtTests(unittest.TestCase):
             self.dialog.save_preferences()
             self.assertNotIn("Doro",load(path)["model_profiles"])
 
+    def test_two_real_local_sse_endpoints_route_custom_roles_and_history(self):
+        import json
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        from DyberPet.assistant.preferences import save
+
+        def start_service(label):
+            requests = []
+            class Handler(BaseHTTPRequestHandler):
+                def do_POST(self):
+                    raw = self.rfile.read(int(self.headers["Content-Length"]))
+                    requests.append((self.path, json.loads(raw)))
+                    body = ("data: " + json.dumps({"choices":[{"delta":{"content":label}}]})
+                            + "\n\ndata: [DONE]\n\n").encode("utf8")
+                    self.send_response(200)
+                    self.send_header("Content-Type","text/event-stream")
+                    self.send_header("Content-Length",str(len(body)))
+                    self.send_header("Connection","close")
+                    self.end_headers()
+                    self.wfile.write(body)
+                def log_message(self,*args):
+                    pass
+            server = ThreadingHTTPServer(("127.0.0.1",0),Handler)
+            worker = threading.Thread(target=lambda:server.serve_forever(poll_interval=.01),
+                                      daemon=True)
+            worker.start()
+            def close():
+                server.shutdown()
+                server.server_close()
+                worker.join(timeout=2)
+            self.addCleanup(close)
+            return "http://127.0.0.1:" + str(server.server_port),requests
+
+        first, first_requests = start_service("reply-A")
+        second, second_requests = start_service("reply-B")
+        path = Path(self.tmp.name)/"real-routes.json"
+        self.dialog.set_character("PersonalGenshinNahida")
+        self.dialog.independent_model.setChecked(True)
+        self.dialog.llm_endpoint.setText(first)
+        self.dialog.llm_model.setText("model-A")
+        with patch("DyberPet.assistant.ui.save_preferences",
+                   side_effect=lambda data:save(data,path)):
+            self.dialog.save_preferences()
+        self.dialog.message.setText("question-A")
+        self.dialog.send_message()
+        self.wait_for(lambda:self.dialog._job is None)
+        self.assertEqual(self.dialog._last_reply,"reply-A")
+        self.dialog.set_character("PersonalGenshinXiao")
+        self.dialog.independent_model.setChecked(True)
+        self.dialog.llm_endpoint.setText(second)
+        self.dialog.llm_model.setText("model-B")
+        with patch("DyberPet.assistant.ui.save_preferences",
+                   side_effect=lambda data:save(data,path)):
+            self.dialog.save_preferences()
+        self.dialog.message.setText("question-B")
+        self.dialog.send_message()
+        self.wait_for(lambda:self.dialog._job is None)
+        self.assertEqual(self.dialog._last_reply,"reply-B")
+        self.assertEqual(len(first_requests),1)
+        self.assertEqual(len(second_requests),1)
+        for requests,model,question in ((first_requests,"model-A","question-A"),
+                                        (second_requests,"model-B","question-B")):
+            request_path,payload = requests[0]
+            self.assertEqual(request_path,"/v1/chat/completions")
+            self.assertEqual(payload["model"],model)
+            self.assertTrue(payload["stream"])
+            self.assertEqual(payload["messages"][-1]["content"],question)
+        self.assertNotIn("question-A",str(second_requests[0][1]))
+        self.assertNotIn("reply-A",str(second_requests[0][1]))
+        self.dialog.set_character("PersonalGenshinNahida")
+        self.assertEqual(self.dialog.llm_endpoint.text(),first)
+        self.assertEqual(self.dialog.llm_model.text(),"model-A")
+        self.assertIn("reply-A",self.dialog.chat_log.toPlainText())
+        self.assertNotIn("reply-B",self.dialog.chat_log.toPlainText())
+
     def test_service_shortcut_clears_old_model_and_cancels_discovery(self):
         release, entered = self.gate(), threading.Event()
         def discover(*args, **kwargs):
