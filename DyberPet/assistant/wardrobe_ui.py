@@ -12,6 +12,7 @@ class WardrobeDialog(QDialog):
         self.setWindowTitle("角色装扮 · " + role)
         self._store, self._role, self._renderer = store, role, renderer
         self.applied = None
+        self.calibration_requested = False
         layout = QVBoxLayout(self)
         self.preview = QLabel()
         self.preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -42,6 +43,9 @@ class WardrobeDialog(QDialog):
         for button in (self.load_button, self.save_button, self.reset_button):
             row.addWidget(button)
         layout.addLayout(row)
+        self.fit_button = QPushButton("快速适配 / 编辑当前角色锚点")
+        self.fit_button.clicked.connect(self._request_calibration)
+        layout.addWidget(self.fit_button)
         self.status = QLabel()
         self.status.setTextFormat(Qt.TextFormat.PlainText)
         self.status.setWordWrap(True)
@@ -65,12 +69,16 @@ class WardrobeDialog(QDialog):
             if renderer.frames:
                 self.status.setText("已标定 {} 帧；未标定动作保持原图。".format(len(renderer.frames)))
             else:
-                self.status.setText(renderer.error or "该 MOD 没有有效装扮锚点；保留原始外观。")
+                self.status.setText(renderer.error or "该角色尚未适配，点击快速适配，在真实动画上预览后保存。")
                 self._disable_apply()
         except (WardrobeError, OSError, ValueError, TypeError) as exc:
             self.status.setText(str(exc))
             self._disable_apply()
         self.refresh()
+
+    def _request_calibration(self):
+        self.calibration_requested = True
+        self.accept()
 
     def _disable_apply(self):
         self.apply_button.setEnabled(False)

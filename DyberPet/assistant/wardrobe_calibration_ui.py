@@ -1,9 +1,10 @@
 """Visual per-frame anchor editor for the currently installed MOD."""
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, Signal, QTimer
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox,
                                QFormLayout, QLabel, QPushButton, QSpinBox, QVBoxLayout)
 
-from .wardrobe_calibration import build_draft, local_manifest, save_manifest
+from .wardrobe_calibration import (build_draft, local_manifest, save_manifest,
+                                    common_actions, suggest_frames, compact_manifest)
 from .wardrobe_render import WardrobeRenderer
 from .wardrobe_state import OPTIONS, WardrobeError, empty_outfit
 
@@ -25,14 +26,31 @@ class CalibrationDialog(QDialog):
     def __init__(self, store, role, root, config, parent=None):
         super().__init__(parent)
         self.setWindowTitle("装扮锚点编辑 · " + role)
-        self._store, self._role = store, role
+        self._store, self._role, self._config = store, role, config
         self.saved = False
+        self._has_suggestions = False
         self.draft = None
         self.frames = []
         self._syncing = False
         layout = QVBoxLayout(self)
         self.frame = QComboBox()
         layout.addWidget(self.frame)
+        self.shape = QComboBox()
+        self.shape.addItem("Q版人形（原神等）", "human")
+        self.shape.addItem("动物 / 团子角色", "animal")
+        layout.addWidget(self.shape)
+        self.suggest_common_button = QPushButton("生成常用动作建议（待预览确认）")
+        self.suggest_current_button = QPushButton("生成当前动作全部帧建议")
+        self.play_button = QPushButton("播放当前动作预览")
+        for button in (self.suggest_common_button, self.suggest_current_button, self.play_button):
+            layout.addWidget(button)
+        self._preview_timer = QTimer(self)
+        self._preview_timer.setInterval(120)
+        self._preview_timer.timeout.connect(self._advance_preview)
+        self._preview_action = None
+        self.suggest_common_button.clicked.connect(self._suggest_common)
+        self.suggest_current_button.clicked.connect(self._suggest_current)
+        self.play_button.clicked.connect(self._toggle_preview)
         self.preview = ClickPreview()
         self.preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.preview.setFixedSize(320, 260)
@@ -57,6 +75,9 @@ class CalibrationDialog(QDialog):
         self.info.setTextFormat(Qt.TextFormat.PlainText)
         self.info.setWordWrap(True)
         layout.addWidget(self.info)
+        self.reviewed = QCheckBox("已预览候选动作，确认将建议作为本地标定")
+        self.reviewed.setVisible(False)
+        layout.addWidget(self.reviewed)
         self.reset_button = QPushButton("恢复 MOD 原始标定")
         layout.addWidget(self.reset_button)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save |
@@ -85,8 +106,58 @@ class CalibrationDialog(QDialog):
         except (WardrobeError, OSError, ValueError, TypeError, AttributeError) as exc:
             self.info.setText(str(exc))
             self.reset_button.setEnabled(False)
-        self.save_button.setEnabled(bool(self.frames))
+        self.reviewed.toggled.connect(self._sync_save)
+        for button in (self.suggest_common_button, self.suggest_current_button, self.play_button):
+            button.setEnabled(bool(self.frames))
+        self._sync_save()
         self._load_frame()
+
+    def _sync_save(self, *_args):
+        self.save_button.setEnabled(bool(self.frames) and
+                                    (not self._has_suggestions or self.reviewed.isChecked()))
+
+    def _suggest(self, actions):
+        changed = suggest_frames(self.frames, actions, self.shape.currentData())
+        if changed:
+            self._has_suggestions = True
+            self.reviewed.setVisible(True)
+            self.reviewed.setChecked(False)
+            self._sync_save()
+        self.info.setText("生成 {} 帧候选；已有锚点不覆盖。请播放并调整，确认后才能保存。".format(changed))
+        self._load_frame()
+
+    def _suggest_common(self):
+        if self.draft is not None:
+            self._suggest(common_actions(self._config, self.draft))
+
+    def _suggest_current(self):
+        item = self._current()
+        if item is not None:
+            self._suggest({item[0]})
+
+    def _toggle_preview(self):
+        if self._preview_timer.isActive():
+            self._preview_timer.stop()
+            self.play_button.setText("播放当前动作预览")
+            return
+        item = self._current()
+        if item is not None:
+            self._preview_action = item[0]
+            self._preview_timer.start()
+            self.play_button.setText("暂停预览")
+
+    def _advance_preview(self):
+        indices = [i for i, item in enumerate(self.frames) if item[0] == self._preview_action]
+        if not indices:
+            self._preview_timer.stop()
+            return
+        current = self.frame.currentIndex()
+        self.frame.setCurrentIndex(indices[(indices.index(current)+1) % len(indices)]
+                                   if current in indices else indices[0])
+
+    def done(self, code):
+        self._preview_timer.stop()
+        super().done(code)
 
     def _current(self):
         index = self.frame.currentData()
@@ -154,10 +225,11 @@ class CalibrationDialog(QDialog):
                                               Qt.TransformationMode.FastTransformation))
 
     def _save(self):
-        if self.draft is None or not self.frames:
+        if (self.draft is None or not self.frames or
+                (self._has_suggestions and not self.reviewed.isChecked())):
             return
         try:
-            save_manifest(self._store(), self._role, self.draft)
+            save_manifest(self._store(), self._role, compact_manifest(self.draft))
         except (WardrobeError, OSError, ValueError, TypeError) as exc:
             self.info.setText("保存失败：" + str(exc))
             return

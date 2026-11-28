@@ -11,16 +11,19 @@ from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF, QPixmap
 
 from .wardrobe_state import OPTIONS, WardrobeError, validate_outfit
 
-MAX_FRAMES = 160
-MAX_BYTES = 32 * 1024 * 1024
+# Cover the pinned large native Genshin role families (up to 1172 frames)
+# without removing importer/renderer resource bounds.
+MAX_FRAMES = 1600
+MAX_BYTES = 180 * 1024 * 1024
+MAX_MANIFEST_BYTES = 512 * 1024
 MAX_CACHE = 8
 MAX_SIDE = 1024
 _TOKEN = re.compile(r"^[\w-]{1,100}$")
 _BLOB = re.compile(r"^[0-9a-f]{40}$")
 
 
-def _json(path):
-    if path.is_symlink() or not path.is_file() or path.stat().st_size > 65536:
+def _json(path, limit=MAX_MANIFEST_BYTES):
+    if path.is_symlink() or not path.is_file() or path.stat().st_size > limit:
         raise WardrobeError("装扮锚点文件无效或过大")
     return json.loads(path.read_text(encoding="utf-8"))
 
@@ -63,7 +66,7 @@ class WardrobeRenderer:
 
     def _load(self, root, config, manifest=None):
         raw = _json(root / "wardrobe.json") if manifest is None else manifest
-        source_conf = _json(root / "act_conf.json")
+        source_conf = _json(root / "act_conf.json", 1024 * 1024)
         if (not isinstance(raw, dict) or set(raw) != {"version", "actions"}
                 or type(raw["version"]) is not int or raw["version"] != 1
                 or not isinstance(raw["actions"], dict)):
@@ -73,6 +76,17 @@ class WardrobeRenderer:
             raise WardrobeError("素材目录无效")
         total = count = 0
         ambiguous = set()
+        files_by_prefix = {}
+        for file in action_dir.iterdir():
+            m = re.fullmatch(r"(.+)_(\d+)\.png", file.name)
+            if m:
+                files_by_prefix.setdefault(m.group(1), []).append((int(m.group(2)), file))
+        if sum(len(items) for items in files_by_prefix.values()) > 20000:
+            raise WardrobeError("角色素材目录过大")
+        aliases_by_prefix = {}
+        for name, spec in source_conf.items():
+            if isinstance(spec, dict) and isinstance(spec.get("images"), str) and name in config.act_dict:
+                aliases_by_prefix.setdefault(spec["images"], []).append(name)
         for action, spec in raw["actions"].items():
             if (not isinstance(spec, dict) or set(spec) != {"prefix", "frames"}
                     or not isinstance(spec["prefix"], str) or not _TOKEN.fullmatch(spec["prefix"])
@@ -81,13 +95,7 @@ class WardrobeRenderer:
             prefix = spec["prefix"]
             if source_conf.get(action, {}).get("images") != prefix or action not in config.act_dict:
                 continue  # old/changed MOD action: do not guess
-            matches = []
-            pattern = re.compile(r"^" + re.escape(prefix) + r"_(\d+)\.png$")
-            for file in action_dir.iterdir():
-                m = pattern.fullmatch(file.name)
-                if m:
-                    matches.append((int(m.group(1)), file))
-            matches.sort(key=lambda pair: pair[0])
+            matches = sorted(files_by_prefix.get(prefix, ()), key=lambda pair: pair[0])
             if len({number for number, _ in matches}) != len(matches):
                 continue
             images = config.act_dict[action].images
@@ -100,19 +108,30 @@ class WardrobeRenderer:
                 if (not isinstance(entry, dict) or set(entry) - {"blob", *OPTIONS}
                         or not isinstance(entry.get("blob"), str) or not _BLOB.fullmatch(entry["blob"])):
                     raise WardrobeError("帧校验或配件锚点无效")
+                anchors = {slot: _anchor(entry[slot]) for slot in OPTIONS if slot in entry}
+                if not anchors:
+                    continue
                 digest, size = _blob(file)
                 total += size
                 if total > MAX_BYTES:
                     raise WardrobeError("装扮素材读取超过上限")
                 if digest != entry["blob"] or image.isNull() or max(image.width(), image.height()) > MAX_SIDE:
                     continue
-                anchors = {slot: _anchor(entry[slot]) for slot in OPTIONS if slot in entry}
-                if not anchors:
-                    continue
-                key = image.cacheKey()
-                if key in self._anchors and self._anchors[key] != anchors:
-                    ambiguous.add(key)
-                self._anchors[key] = anchors
+                # Native Act.init_act may create separate scaled QPixmaps
+                # for two action names sharing the same source PNG prefix.
+                # Associate only exact configured aliases, at the same index
+                # and loaded size; never infer identity from a display name.
+                for alias in aliases_by_prefix.get(prefix, (action,)):
+                    alias_images = config.act_dict[alias].images
+                    if len(alias_images) != len(images):
+                        continue
+                    candidate = alias_images[i]
+                    if candidate.isNull() or candidate.size() != image.size():
+                        continue
+                    key = candidate.cacheKey()
+                    if key in self._anchors and self._anchors[key] != anchors:
+                        ambiguous.add(key)
+                    self._anchors[key] = anchors
                 self.frames.append((action, i, image))
         for key in ambiguous:
             self._anchors.pop(key, None)

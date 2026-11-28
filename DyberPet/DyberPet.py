@@ -1458,6 +1458,8 @@ class PetWidget(QWidget):
         if dialog.exec() and dialog.saved and self.curr_pet_name == role:
             self._load_wardrobe_renderer()
             self.set_img(reposition=False)
+            return True
+        return False
 
     def _show_wardrobe(self):
         from DyberPet.assistant.wardrobe_ui import WardrobeDialog
@@ -1465,11 +1467,23 @@ class PetWidget(QWidget):
             QMessageBox.information(self, "角色装扮", "独立 Live2D 角色暂不支持逐帧配件。")
             return
         role = self.curr_pet_name
-        dialog = WardrobeDialog(lambda: settings.task_data, role,
-                                self._wardrobe_renderer, self)
-        if dialog.exec() and dialog.applied is not None and self.curr_pet_name == role:
-            self._wardrobe_outfit = dialog.applied
-            self.set_img(reposition=False)
+        while self.curr_pet_name == role and not self._doro_live2d_active:
+            dialog = WardrobeDialog(lambda: settings.task_data, role,
+                                    self._wardrobe_renderer, self)
+            accepted = dialog.exec()
+            requested = dialog.calibration_requested
+            applied = dialog.applied
+            dialog.deleteLater()
+            if not accepted or self.curr_pet_name != role:
+                return
+            if requested:
+                if self._show_wardrobe_calibration():
+                    continue
+                return
+            if applied is not None:
+                self._wardrobe_outfit = applied
+                self.set_img(reposition=False)
+            return
 
     def _show_growth_panel(self):
         self.show_growth.emit()

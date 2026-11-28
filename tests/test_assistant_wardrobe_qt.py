@@ -44,6 +44,84 @@ class WardrobeQtTests(unittest.TestCase):
         missing.fill(QColor("red"))
         self.assertEqual(renderer.compose(missing, outfit).cacheKey(), missing.cacheKey())
 
+    def test_imported_large_role_quick_fit_and_scaled_aliases(self):
+        # Synthetic geometry only: mirrors a real Genshin native MOD's naming
+        # and >160-frame inventory without bundling third-party character art.
+        from DyberPet.assistant.wardrobe_calibration import (
+            build_draft, common_actions, compact_manifest, suggest_frames, local_manifest,
+        )
+        from DyberPet.assistant.wardrobe_calibration_ui import CalibrationDialog
+        from DyberPet.assistant.wardrobe_render import WardrobeRenderer
+        from PySide6.QtGui import QPainter
+        from PySide6.QtCore import Qt
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "自定义原神角色"
+            (root/"action").mkdir(parents=True)
+            base = QPixmap(96,104)
+            base.fill(Qt.GlobalColor.transparent)
+            painter = QPainter(base)
+            painter.fillRect(24,12,48,80,QColor("purple"))
+            painter.end()
+            actions = {}
+            conf = {}
+            for name, prefix, count in (("idle","hx",48),("left_walk","walk",48),
+                                       ("right_walk","walk2",48),("special","eend",48)):
+                conf[name] = {"images":prefix}
+                frames = []
+                for i in range(count):
+                    file = root/"action"/("{}_{}.png".format(prefix,i))
+                    self.assertTrue(base.save(str(file)))
+                    frames.append(QPixmap(str(file)))
+                actions[name] = NS(images=frames,act_name=name)
+            conf["left"] = {"images":"hx"}
+            actions["left"] = NS(images=[p.copy() for p in actions["idle"].images],act_name="left")
+            (root/"act_conf.json").write_text(json.dumps(conf),encoding="utf8")
+            config = NS(act_dict=actions,default=actions["idle"],left=actions["left"])
+            draft,frames,skipped = build_draft(root,config)
+            self.assertEqual(len(frames),192)
+            self.assertEqual(skipped,0)
+            self.assertIn("idle",common_actions(config,draft))
+            self.assertEqual(suggest_frames(frames,common_actions(config,draft)),144)
+            self.assertEqual(suggest_frames(frames,common_actions(config,draft)),0)
+            self.assertNotIn("special",compact_manifest(draft)["actions"])
+            store = NS(taskData={},save_data=lambda:None)
+            dialog = CalibrationDialog(lambda:store,"自定义原神角色",root,config)
+            try:
+                dialog.suggest_common_button.click()
+                self.assertFalse(dialog.save_button.isEnabled())
+                self.assertEqual(store.taskData,{})
+                dialog.reviewed.setChecked(True)
+                dialog.save_button.click()
+                self.assertTrue(dialog.saved)
+                manifest = local_manifest(store.taskData,"自定义原神角色")
+                renderer = WardrobeRenderer(root,config,manifest=manifest)
+                self.assertEqual(len(renderer.frames),144,renderer.error)
+                alias = actions["left"].images[0]
+                outfit = {"head":"bow","neck":"ribbon","body":"coat"}
+                self.assertNotEqual(renderer.compose(alias,outfit).toImage(),alias.toImage())
+                special = actions["special"].images[0]
+                self.assertEqual(renderer.compose(special,outfit).cacheKey(),special.cacheKey())
+                self.assertFalse((root/"wardrobe.json").exists())
+            finally:
+                dialog.close()
+                dialog.deleteLater()
+
+    def test_unadapted_role_can_open_calibration_from_wardrobe(self):
+        from DyberPet.assistant.wardrobe_ui import WardrobeDialog
+        with tempfile.TemporaryDirectory() as td:
+            from DyberPet.assistant.wardrobe_render import WardrobeRenderer
+            renderer = WardrobeRenderer(Path(td),NS(act_dict={}))
+            store = NS(taskData={},save_data=lambda:None)
+            dialog = WardrobeDialog(lambda:store,"自定义角色",renderer)
+            try:
+                self.assertFalse(dialog.apply_button.isEnabled())
+                dialog.fit_button.click()
+                self.assertTrue(dialog.calibration_requested)
+                self.assertEqual(store.taskData,{})
+            finally:
+                dialog.close()
+                dialog.deleteLater()
+
     def test_real_garment_layers_both_bundled_roles_preserve_source(self):
         from DyberPet.assistant.wardrobe_render import WardrobeRenderer
         for role, count in (("Kitty",13),("ChrisKitty",5)):
