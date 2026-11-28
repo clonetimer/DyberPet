@@ -198,10 +198,15 @@ class DPNote(QWidget):
                 if player.isPlaying():
                     player.stop()
         if fullscreen:
-            # Hide existing ordinary toasts; their own timers still expire.
-            # Leave countdown/feeding bubble state to its native lifecycle.
+            # Remove old toast merge keys along with the visible widgets.
+            # A hidden toast could otherwise consume the next visible event.
             for widget in list(self.note_dict.values()):
-                QWidget.hide(widget)
+                widget._closeit("faded")
+        if self._desktop_quiet or self._desktop_fullscreen:
+            protected = self.exist_bubble_types.get("feed_required")
+            for index, widget in list(self.bubble_dict.items()):
+                if index != protected and not widget.countdown:
+                    widget._closeit()
 
     def setup_notification(self, note_type, message=''):
         # 排队 避免显示冲突
