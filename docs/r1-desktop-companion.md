@@ -12,8 +12,8 @@ R1-A 的 AI 运行时基线由 PR #99 单独收口。本分支基于其当前 he
 | R1-D | 情绪、自主行为 | D1/D2 五条 CI 全绿；D2 head 5003160 |
 | R1-E | 分层换装与兼容 | E1/E2/E3 五条 CI 全绿；E3 head d5f4b05；真实二创视觉待验 |
 | R1-F | 感知、多模型、受控操作 | F1/F2/F3 三条相关 CI 全绿；F3 head 6572570 |
-| R1-G | 多角色、房间、社交 | G1/G2 累计 head e7aeb07 五条 CI 全绿；G3 本地伙伴互动已实现，待新 head CI |
-| R1-H | 性能与正式交付 | 待实现 |
+| R1-G | 多角色、房间、社交 | G1/G2/G3 head a1a5bed 五条 CI 全绿，真实房间/互动截图已生成 |
+| R1-H | 性能与正式交付 | H1 三角色 60/90 秒跨平台 Qt soak 已接入，待新 head CI；H2 主干整合/用户交付待进行 |
 
 ## R1-B1 使用方法
 
@@ -164,3 +164,11 @@ G2 最终 e7aeb07 五条 CI 全绿，G1 的外部素材 429 在累计门禁中�
 新增6项纯Python规则与4项实际Qt事件回归，覆盖选择、收藏/探索/性格、保存及隔离、冷却、手动完成、停止与自动 opt-in；Linux X11 与 Windows Qt CI 执行，最终 head 未验。G3 是本地社交，不含联网多人社交、角色并行完整养成或 Live2D。下一阶段 R1-H 综合性能验收、整合发布与实机边界收口。
 
 G3 补强：三角色交叉次序采用淡出换位而非相互穿过，连续位置与透明度有界；新增所有配对/家具列/阶段的无重叠位置回归，以及内置原画 Kitty/ChrisKitty 实际休息场景窗口截图（R1-G3-partner-event-X11 工件），不宣称已生成，待新 head CI。
+
+## R1-H1 三角色性能与资源稳定性验收（候选基线）
+
+基于 G1/G2/G3 最终 head a1a5bed 五条 CI 全绿；Linux X11 实际房间图 15268687982、伙伴事件图 15268322729、Linux 冻结包 15268687982、Windows 便携包 15268592405 已生成（具体 artifact 分别按 workflow 下载）。新增跨平台 Qt soak：主角色 Kitty + 两位真实原生素材陪伴角色 ChrisKitty/临时导入 PerformanceCustom，运行双陪伴 100ms、房间动画 150ms、互动定时器 500ms，90秒 Linux X11 / 60秒 Windows offscreen，执行多次房间打开关闭及 3–4 次真实本地伙伴事件。采集主线程事件循环延迟、CompanionGroup.tick、陪伴帧渲染、房间 paintEvent 的 p50/p95/max、CPU 单核占用、进程 RSS 变化、解码帧内存、renderer/sprite/room cache 上限与 timer 释放。测试角色素材为仓库 Kitty/ChrisKitty 原始默认帧的临时只读副本，第三角色为临时合成原生角色，不触碰用户安装内容。
+
+初始 CI 门槛：CPU 单核占用≤90%；RSS 增长≤128MiB；group tick p95≤20ms；伴随帧绘制 p95≤40ms；房间绘制 p95≤60ms；50ms UI 探针超时 p95≤250ms；两位陪伴解码预算≤96MiB（48MiB/位）、单个渲染缓存≤8、房间角色帧缓存≤3；多次关闭后所有 room/social/group timers 停止且图像引用清空。采集 JSON 工件 R1-H-performance-Linux-X11 / R1-H-performance-Windows-Qt。此为 GitHub 虚拟机性能门禁，不等于用户真实机器基准，也不等于 24小时稳定性证明。用户真机还需 2小时/过夜 soak、DPI/多屏、GPU/高分辨率、真实 1000+ 帧 MOD 和资源释放检查。阈值为初始工程预算，出现真实数据后再调整，不为通过 CI 而放宽。
+
+R1-G3 exact head a1a5bed 五条 CI 全绿，Windows 工件 15268592405、Linux 冻结包 15268687982、房间截图 15268640745、互动截图 15268322729 均已生成。H1 新增跨平台 Qt 测试与报告，Linux X11、Windows Qt GUI、Windows 便携构建及助手矩阵均接入；新 head 未验收。后续 H2 完整 PR 堆栈核对、主干合并由看护侧决定、正式候选版本/安装指南/升级与回滚说明。独立 Live2D 的多角色/房间统一运行时仍非 H1 范围。

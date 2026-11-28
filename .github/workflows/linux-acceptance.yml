@@ -64,6 +64,8 @@ on:
       - "DyberPet/assistant/social_state.py"
       - "tests/test_assistant_social.py"
       - "tests/test_assistant_room*.py"
+      - "tests/test_assistant_r1_performance_qt.py"
+      - "tools/r1_performance_audit.py"
       - "DyberPet/assistant/action_runtime.py"
       - "tests/test_assistant_desktop_actions*.py"
       - "DyberPet/assistant/persona.py"
@@ -330,6 +332,21 @@ jobs:
             DYBERPET_ROOM_EVIDENCE="$RUNNER_TEMP/r1-g2-evidence/room-bundled-roles.png" \
             DYBERPET_SOCIAL_EVIDENCE="$RUNNER_TEMP/r1-g3-evidence/room-partner-event.png" \
             python -m unittest discover -s tests -p "test_assistant_room_qt.py" -v
+      - name: Run 90-second R1 multi-role room performance soak
+        shell: bash
+        run: |
+          xvfb-run -a -s "-screen 0 1280x800x24" env QT_QPA_PLATFORM=xcb \
+            DYBERPET_R1_PERF_SECONDS=90 \
+            DYBERPET_R1_PERF_REPORT="$RUNNER_TEMP/r1-h-performance/linux-x11-soak.json" \
+            python -m unittest discover -s tests -p "test_assistant_r1_performance_qt.py" -v
+      - name: Preserve R1-H Linux performance report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: R1-H-performance-Linux-X11
+          path: ${{ runner.temp }}/r1-h-performance/linux-x11-soak.json
+          if-no-files-found: warn
+          retention-days: 14
       - name: Preserve actual room window evidence
         uses: actions/upload-artifact@v4
         with:
