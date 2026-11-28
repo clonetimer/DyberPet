@@ -12,6 +12,13 @@ KEY = "r1_wardrobe_calibration"
 MAX_TOTAL = 8 * 1024 * 1024
 
 
+def _action_name(value):
+    # Action labels are JSON keys, not file paths. The native importer accepts
+    # e.g. "Idle Pose"; only the PNG prefix needs the strict filename pattern.
+    return (isinstance(value, str) and bool(value.strip()) and len(value) <= 200
+            and all(ord(ch) >= 32 for ch in value))
+
+
 def validate_manifest(value):
     if (not isinstance(value, dict) or set(value) != {"version", "actions"}
             or type(value["version"]) is not int or value["version"] != 1
@@ -20,7 +27,7 @@ def validate_manifest(value):
     count = 0
     prefixes = set()
     for action, spec in value["actions"].items():
-        if (not isinstance(action, str) or not _TOKEN.fullmatch(action)
+        if (not _action_name(action)
                 or not isinstance(spec, dict) or set(spec) != {"prefix", "frames"}
                 or not isinstance(spec["prefix"], str) or not _TOKEN.fullmatch(spec["prefix"])
                 or spec["prefix"] in prefixes or not isinstance(spec["frames"], list)
@@ -123,7 +130,7 @@ def build_draft(root, config, previous=None):
         if action in seen_actions:
             continue
         seen_actions.add(action)
-        if action not in config.act_dict or not isinstance(action, str) or not _TOKEN.fullmatch(action):
+        if action not in config.act_dict or not _action_name(action):
             continue
         spec = conf.get(action)
         prefix = spec.get("images") if isinstance(spec, dict) else None
