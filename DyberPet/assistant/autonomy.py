@@ -22,7 +22,7 @@ class Plan:
 
 def decide(role, *, personality="balanced", hp_tier=3, focus=False,
            rest=False, busy=False, quiet=False, visible=True,
-           exploration="none", recent_positive=False):
+           exploration="none", recent_positive=False, warmth=30):
     if not visible:
         return Plan(role, "暂歇", "legacy", "主角色不可见")
     if hp_tier <= 1:
@@ -39,8 +39,9 @@ def decide(role, *, personality="balanced", hp_tier=3, focus=False,
         return Plan(role, "期待", "happy", "探索已完成，等待领取", 90)
     if exploration == "active":
         return Plan(role, "好奇", "idle", "已派遣探索，等待结算")
-    if recent_positive:
-        return Plan(role, "开心", "happy", "刚刚互动或完成专注", 45)
+    if recent_positive or warmth >= 55:
+        return Plan(role, "开心", "happy",
+                    "刚刚互动或完成专注" if recent_positive else "互动积累的愉悦度", 45)
     if personality == "quiet":
         return Plan(role, "平静", "idle", "安静性格")
     if personality == "lively":

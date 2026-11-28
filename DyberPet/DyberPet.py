@@ -37,7 +37,8 @@ from DyberPet.assistant.desktop_presence import (
 
 from DyberPet.assistant.presentation_policy import windows_fullscreen_on_monitor
 from DyberPet.assistant.growth import FocusGrowthTracker, GrowthError, record_completion
-from DyberPet.assistant.autonomy import LocalMood, PERSONALITIES, decide
+from DyberPet.assistant.autonomy import PERSONALITIES, decide
+from DyberPet.assistant.autonomy_state import PersistentMood
 from DyberPet.assistant.exploration import ExplorationError, snapshot as exploration_snapshot
 
 # initialize settings
@@ -415,11 +416,12 @@ class PetWidget(QWidget):
         self.pets = settings.pets
         self._doro_live2d_active = False
         self._growth_tracker = FocusGrowthTracker()
-        self._local_mood = LocalMood()
+        self._local_mood = PersistentMood(lambda: settings.task_data)
         self._mood_status_action = None
         self._mood_toggle_action = None
         self._mood_personality_action = None
-        self._autonomy_notice_by_role = {}
+        self._mood_proactive_action = None
+        self._mood_warmth_action = None
         self._autonomy_timer = QTimer(self)
         self._autonomy_timer.setInterval(5000)
         self._autonomy_timer.timeout.connect(self._refresh_autonomy)
@@ -1284,8 +1286,13 @@ class PetWidget(QWidget):
                                          triggered=self._toggle_autonomy)
         self._mood_personality_action = Action(QIcon(), self.tr("性格：均衡（点击切换）"),
                                               triggered=self._cycle_autonomy_personality)
-        self.mood_menu.addActions([self._mood_status_action, self._mood_toggle_action,
-                                   self._mood_personality_action])
+        self._mood_warmth_action = Action(QIcon(), self.tr("愉悦度：30 / 100"))
+        self._mood_warmth_action.setEnabled(False)
+        self._mood_proactive_action = Action(QIcon(), self.tr("开启主动问候"),
+                                             triggered=self._toggle_proactive_companion)
+        self.mood_menu.addActions([self._mood_status_action, self._mood_warmth_action,
+                                   self._mood_toggle_action, self._mood_personality_action,
+                                   self._mood_proactive_action])
         self.StatMenu.addMenu(self.mood_menu)
         self._sync_mood_menu()
         self.StatMenu.addSeparator()
@@ -1309,12 +1316,23 @@ class PetWidget(QWidget):
             return
         self._mood_toggle_action.setText(
             self.tr("关闭自主行为") if self._local_mood.enabled else self.tr("开启自主行为"))
-        personality = PERSONALITIES[self._local_mood.personality(self.curr_pet_name)]
+        profile = self._local_mood.profile(self.curr_pet_name)
+        personality = PERSONALITIES[profile["personality"]]
         self._mood_personality_action.setText("性格：{}（点击切换）".format(personality))
-        if plan is None:
+        self._mood_warmth_action.setText("愉悦度：{} / 100".format(profile["warmth"]))
+        self._mood_proactive_action.setText(
+            self.tr("关闭主动问候") if profile["proactive"] else self.tr("开启主动问候"))
+        self._mood_personality_action.setEnabled(not self._local_mood.invalid)
+        self._mood_proactive_action.setEnabled(not self._local_mood.invalid)
+        if self._local_mood.last_error:
+            status = "当前：情绪存档读取或保存异常"
+            self._mood_status_action.setToolTip(self._local_mood.last_error)
+        elif plan is None:
             status = "当前：自主行为未开启" if not self._local_mood.enabled else "当前：等待更新"
+            self._mood_status_action.setToolTip("")
         else:
             status = "当前：{} · {}".format(plan.mood, plan.reason)
+            self._mood_status_action.setToolTip("")
         if self._mood_status_action.text() != status:
             self._mood_status_action.setText(status)
 
@@ -1324,11 +1342,15 @@ class PetWidget(QWidget):
             self._autonomy_timer.start()
         else:
             self._autonomy_timer.stop()
-            self._local_mood.positive_until.clear()
+            self._local_mood.reset_session()
         self._refresh_autonomy()
 
     def _cycle_autonomy_personality(self):
         self._local_mood.cycle(self.curr_pet_name)
+        self._refresh_autonomy()
+
+    def _toggle_proactive_companion(self):
+        self._local_mood.toggle_proactive(self.curr_pet_name)
         self._refresh_autonomy()
 
     def _refresh_autonomy(self):
@@ -1339,6 +1361,13 @@ class PetWidget(QWidget):
             self._sync_mood_menu()
             return
         role = self.curr_pet_name
+        profile = self._local_mood.profile(role)
+        if self._local_mood.invalid:
+            if worker is not None:
+                worker.autonomy_plan = None
+            self._local_mood.observe(role, False)
+            self._sync_mood_menu()
+            return
         interaction = getattr(self, "workers", {}).get("Interaction")
         phase = getattr(self, "_assistant_interaction_state", None)
         busy = (self.is_follow_mouse or settings.draging or not settings.onfloor
@@ -1359,22 +1388,37 @@ class PetWidget(QWidget):
                         ready_id = info["active"]["id"]
             except (ExplorationError, OSError, TypeError, ValueError):
                 pass
-        plan = decide(role, personality=self._local_mood.personality(role),
+        plan = decide(role, personality=profile["personality"],
                       hp_tier=settings.pet_data.hp_tier,
                       focus=bool(settings.focus_timer_on),
                       rest=self._growth_tracker.phase == "rest",
                       busy=bool(busy), quiet=quiet, visible=visible,
                       exploration=exploration,
-                      recent_positive=self._local_mood.recently_positive(role))
+                      recent_positive=self._local_mood.recently_positive(role),
+                      warmth=profile["warmth"])
         if worker is not None:
             worker.autonomy_plan = plan
         self._sync_mood_menu(plan)
-        # Completion feedback is one local, silent, ordinary bubble per
-        # role/trip in a session; it never claims a reward on behalf of the user.
-        if (ready_id and plan.mood == "期待" and not quiet and settings.bubble_on
-                and self._autonomy_notice_by_role.get(role) != ready_id):
-            self._autonomy_notice_by_role[role] = ready_id
-            self.register_bubbleText({"message": "探索完成啦！可以领取收藏了。", "timeout": 5})
+        # Never infer user inactivity from keyboard, screen or applications.
+        # Only this pet's visible/available state and explicit interactions
+        # control the local, separately opted-in proactive feature.
+        assistant = getattr(self, "_pet_assistant", None)
+        active_window = QApplication.activeWindow()
+        eligible = (profile["proactive"] and visible and not busy and not quiet
+                    and settings.pet_data.hp_tier > 1 and not settings.focus_timer_on
+                    and settings.bubble_on
+                    and (assistant is None or not assistant.isVisible())
+                    and (active_window is None or active_window is self)
+                    and QApplication.activePopupWidget() is None
+                    and QApplication.activeModalWidget() is None)
+        text = self._local_mood.reserve_prompt(
+            role, eligible=eligible,
+            ready_id=ready_id if plan.mood == "期待" else None,
+            idle_allowed=exploration == "none")
+        if text:
+            self.register_bubbleText({"message": text, "timeout": 5})
+        if self._local_mood.last_error:
+            self._sync_mood_menu(plan)
 
     def _show_pet_assistant(self):
         self._open_pet_assistant(compact=False)
@@ -1914,7 +1958,7 @@ class PetWidget(QWidget):
             diff = self.pet_fv.updateValue(change_value, from_mod)
 
         if status == 'hp' and from_mod == 'inventory' and diff > 0:
-            self._local_mood.positive(self.curr_pet_name)
+            self._local_mood.positive(self.curr_pet_name, "feed")
 
         if send_note:
 
@@ -1954,7 +1998,7 @@ class PetWidget(QWidget):
             return
         try:
             if record_completion(settings.task_data, completed):
-                self._local_mood.positive(completed.role)
+                self._local_mood.positive(completed.role, "focus")
                 self.growth_feedback.emit(
                     "{} 获得 {} XP（完成计时）".format(completed.role, completed.minutes))
         except (OSError, GrowthError, TypeError, ValueError) as exc:
@@ -2017,6 +2061,10 @@ class PetWidget(QWidget):
             self.focus_time.setValue(0)
             self.focus_time.setMaximum(0)
             self.focus_time.setFormat('')
+        # Update on a real phase transition as well as on the low-frequency
+        # timer, so a rest plan cannot linger into the next focus interval.
+        if status not in ("focus", "tomato"):
+            self._refresh_autonomy()
 
     def use_item(self, item_name):
         # Check if it's pet-required item
@@ -2105,7 +2153,7 @@ class PetWidget(QWidget):
 
     def patpat(self):
         if self.click_count < 7:
-            self._local_mood.positive(self.curr_pet_name)
+            self._local_mood.positive(self.curr_pet_name, "pat")
         # 摸摸动画
         if self.click_count >= 7:
             self.bubble_manager.trigger_bubble("pat_frequent")
