@@ -13,6 +13,7 @@ from PySide6.QtWidgets import QWidget, QLabel, QApplication, QSpacerItem, QSizeP
 
 from .dashboard_widgets import FocusPanel, ProgressPanel, TaskPanel
 from DyberPet.assistant.growth_ui import GrowthPanel
+from DyberPet.assistant.exploration_ui import ExplorationPanel
 
 import DyberPet.settings as settings
 import os
@@ -56,6 +57,8 @@ class taskInterface(ScrollArea):
         self.growthPanel = GrowthPanel(lambda: settings.task_data.taskData,
                                        lambda: settings.petname, self.scrollWidget)
         self.focusPanel = FocusPanel(sizeHintdb, self.scrollWidget)
+        self.explorationPanel = ExplorationPanel(lambda: settings.task_data,
+                                                  lambda: settings.petname, self.scrollWidget)
         self.progressPanel = ProgressPanel(sizeHintdb, self.scrollWidget)
         self.taskPanel = TaskPanel(sizeHintdb, self.scrollWidget)
 
@@ -85,6 +88,7 @@ class taskInterface(ScrollArea):
 
         self.expandLayout.addWidget(self.growthPanel)
         self.expandLayout.addWidget(self.focusPanel)
+        self.expandLayout.addWidget(self.explorationPanel)
         self.expandLayout.addWidget(self.progressPanel)
         self.expandLayout.addWidget(self.taskPanel)
 
@@ -114,6 +118,8 @@ class taskInterface(ScrollArea):
         content = self.tr("""Daily Task Panel is the place you finish task to get Coin reward.
 
 角色成长 / Character Growth: complete a focus interval to earn XP for the character active at the start. XP does not change coin rewards.
+
+自主探索 / Exploration: spend activity credits from completed focus XP, choose a route, and claim its collectible when the timer ends, even after restarting the app.
 
 The existing three task widgets:
 ⏺ Focus Session

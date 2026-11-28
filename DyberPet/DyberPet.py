@@ -398,6 +398,7 @@ class PetWidget(QWidget):
     task_phase_changed = Signal(str, name="task_phase_changed")
     growth_feedback = Signal(str)
     show_growth = Signal()
+    show_exploration = Signal()
 
     refresh_acts = Signal(name='refresh_acts')
 
@@ -1260,6 +1261,7 @@ class PetWidget(QWidget):
         self.StatMenu.addActions([
             Action(FIF.EDIT, self.tr("与角色快速聊天"), triggered=self._show_quick_chat),
             Action(QIcon(), self.tr("角色成长记录"), triggered=self._show_growth_panel),
+            Action(QIcon(), self.tr("自主探索与收藏"), triggered=self._show_exploration_panel),
             self._click_through_action,
             self._perch_action,
             Action(QIcon(), self.tr("回到桌面右下角"), triggered=self._return_to_desktop_corner),
@@ -1286,6 +1288,9 @@ class PetWidget(QWidget):
 
     def _show_growth_panel(self):
         self.show_growth.emit()
+
+    def _show_exploration_panel(self):
+        self.show_exploration.emit()
 
     def _show_quick_chat(self):
         self._open_pet_assistant(compact=True)

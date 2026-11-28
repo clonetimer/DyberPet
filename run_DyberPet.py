@@ -207,11 +207,22 @@ class DyberPetApp(QApplication):
         self.p.quit()
 
     def _show_growth_dashboard(self):
-        self.board.taskInterface.growthPanel.refresh()
-        self.board.switchTo(self.board.taskInterface)
+        page = self.board.taskInterface
+        page.growthPanel.refresh()
+        self.board.switchTo(page)
         self.board.show()
         self.board.raise_()
         self.board.activateWindow()
+        page.ensureWidgetVisible(page.growthPanel)
+
+    def _show_exploration_dashboard(self):
+        page = self.board.taskInterface
+        page.explorationPanel.refresh()
+        self.board.switchTo(page)
+        self.board.show()
+        self.board.raise_()
+        self.board.activateWindow()
+        page.ensureWidgetVisible(page.explorationPanel)
 
     def __connectSignalToSlot(self):
         # Main Widget - others
@@ -267,8 +278,11 @@ class DyberPetApp(QApplication):
 
         # Tasks and Timer
         self.p.show_growth.connect(self._show_growth_dashboard)
+        self.p.show_exploration.connect(self._show_exploration_dashboard)
         self.p.growth_feedback.connect(self.board.taskInterface.growthPanel.report)
+        self.p.growth_feedback.connect(self.board.taskInterface.explorationPanel.refresh)
         self.p.change_note.connect(self.board.taskInterface.growthPanel.refresh)
+        self.p.change_note.connect(self.board.taskInterface.explorationPanel.refresh)
         self.board.taskInterface.focusPanel.start_pomodoro.connect(self.p.run_tomato)
         self.board.taskInterface.focusPanel.cancel_pomodoro.connect(self.p.cancel_tomato)
         self.board.taskInterface.focusPanel.start_focus.connect(self.p.run_focus)
