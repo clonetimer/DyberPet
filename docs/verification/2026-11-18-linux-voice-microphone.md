@@ -87,3 +87,9 @@ A code review found that the minimum 250 ms capture-frame threshold still used t
 ## PortAudio per-Host-API default device correction
 
 The PulseAudio integration now reads `default_input_device` from the unique PortAudio PulseAudio Host API entry, rather than using `sd.default.device` (the global PortAudio default, which may belong to ALSA). It confirms the device's `hostapi` index and passes that exact PortAudio identity to the product capture function. The server-side expected default source is still checked independently using `pactl get-default-source`.
+
+## R1-A follow-up: actual Ubuntu ALSA-to-PulseAudio route (2026-11-28)
+
+The exact previous head `463fce0` failed at the assertion that PortAudio exposes exactly one native PulseAudio Host API ([job log](https://github.com/clonetimer/DyberPet/actions/runs/44291467637/job/134757463288)). The server and virtual source were successfully created; capture had not yet been attempted. The revised CI explicitly configures the ALSA pulse plugin as a temporary default PCM, selects that exact ALSA device in the unchanged product capture path, and requires a new live recording stream from the test process on the expected server source. The same test covers an isolated PulseAudio daemon and the PipeWire PulseAudio compatibility server. The enabled test fails if dependencies, source identity, selected PCM, live server routing or captured frame count are incorrect. A 45-second shell timeout bounds each check.
+
+This tests PortAudio ALSA -> ALSA pulse PCM -> PulseAudio or pipewire-pulse, not native PortAudio PulseAudio or native PipeWire APIs. Previous host-API assertions above are historical attempts, not the current acceptance contract. Real microphone and speaker acceptance remains open. **New-head CI result pending; do not claim PASS from this change alone.**

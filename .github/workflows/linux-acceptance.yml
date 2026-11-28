@@ -92,7 +92,7 @@ jobs:
       - name: Install virtual X11 and runtime dependencies
         run: |
           timeout 8m sudo apt-get update -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30
-          timeout 8m sudo apt-get install -y xvfb xauth libxcb1 libx11-xcb1 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-xinerama0 libxcb-xfixes0 libxcb-shape0 libxcb-sync1 libxkbcommon-x11-0 libxrender1 libxi6 libxext6 libfontconfig1 libdbus-1-3 libglib2.0-0 libgl1 libegl1 libopengl0 libespeak1 espeak-ng pulseaudio pulseaudio-utils pipewire pipewire-pulse wireplumber dbus-x11
+          timeout 8m sudo apt-get install -y xvfb xauth libxcb1 libx11-xcb1 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-xinerama0 libxcb-xfixes0 libxcb-shape0 libxcb-sync1 libxkbcommon-x11-0 libxrender1 libxi6 libxext6 libfontconfig1 libdbus-1-3 libglib2.0-0 libgl1 libegl1 libopengl0 libespeak1 espeak-ng libportaudio2 libasound2-plugins pulseaudio pulseaudio-utils pipewire pipewire-pulse wireplumber dbus-x11
       - name: Install application dependencies
         run: python -m pip install -r requirements-linux-portable.txt
       - name: Verify cancellable Linux eSpeak NG backend
@@ -119,7 +119,21 @@ jobs:
           pactl load-module module-null-source source_name=dyberpet_probe_source rate=48000 channels=1
           pactl set-default-source dyberpet_probe_source
           sleep 1
-          DYBERPET_PULSEAUDIO_INTEGRATION=1 DYBERPET_EXPECTED_PULSE_SOURCE=dyberpet_probe_source python -m unittest discover -s tests -p "test_assistant_pulseaudio_probe_integration.py" -v
+          # Ubuntu's system PortAudio exposes ALSA, not necessarily a native PulseAudio host.
+          # Only the test process uses this temporary default PCM.
+          cat > "$RUNNER_TEMP/dyberpet-pulse.conf" <<'ALSA'
+          </usr/share/alsa/alsa.conf>
+          pcm.!default {
+            type pulse
+            hint {
+              show on
+              description "DyberPet PulseAudio CI default"
+            }
+          }
+          ALSA
+          timeout 45s env ALSA_CONFIG_PATH="$RUNNER_TEMP/dyberpet-pulse.conf" PULSE_SOURCE=dyberpet_probe_source \
+            DYBERPET_PULSEAUDIO_INTEGRATION=1 DYBERPET_EXPECTED_PULSE_SOURCE=dyberpet_probe_source \
+            python -m unittest discover -s tests -p "test_assistant_pulseaudio_probe_integration.py" -v
       - name: Verify actual PortAudio capture through ALSA null PCM
         shell: bash
         run: |
@@ -159,7 +173,9 @@ jobs:
             pactl load-module module-null-sink sink_name=dyberpet_pipewire_probe rate=48000 channels=1
             pactl set-default-source dyberpet_pipewire_probe.monitor
             sleep 1
-            DYBERPET_PULSEAUDIO_INTEGRATION=1 DYBERPET_EXPECTED_PULSE_SOURCE=dyberpet_pipewire_probe.monitor python -m unittest discover -s tests -p "test_assistant_pulseaudio_probe_integration.py" -v
+            timeout 45s env ALSA_CONFIG_PATH="$RUNNER_TEMP/dyberpet-pulse.conf" PULSE_SOURCE=dyberpet_pipewire_probe.monitor \
+              DYBERPET_PULSEAUDIO_INTEGRATION=1 DYBERPET_EXPECTED_PULSE_SOURCE=dyberpet_pipewire_probe.monitor \
+              python -m unittest discover -s tests -p "test_assistant_pulseaudio_probe_integration.py" -v
           '
       - name: Require real Qt Widgets and XCB platform libraries
         run: |

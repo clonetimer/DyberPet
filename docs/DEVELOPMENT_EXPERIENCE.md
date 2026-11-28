@@ -522,3 +522,10 @@
 - **为什么：** PortAudio 可同时暴露 ALSA、PulseAudio 等多个 Host API。全局默认输入可能落在 ALSA，即使 PulseAudio Host API 正常工作；用它判断 PulseAudio 路径会产生与目标后端无关的失败。
 - **踩坑：** 先验证 PulseAudio server 的 default source 名称，再验证 PulseAudio Host API 自己的默认输入设备身份；两者分别属于服务端与 PortAudio 层，不能假设名称或索引相同。
 - **验证：** 新测试要求唯一 PulseAudio Host API、有效的该 Host API 默认输入索引及匹配 hostapi，再将确切设备名/host API 交给产品采集函数。PulseAudio 与 pipewire-pulse 共用此测试，但在隔离服务会话中分别运行。
+
+## 69. R1-A：验证真实音频服务路由，不要求不存在的 Host API
+
+- **根因证据：** head `463fce0` 的 [Linux job 134757463288](https://github.com/clonetimer/DyberPet/actions/runs/44291467637/job/134757463288) 在 PulseAudio 服务和命名虚拟源已创建后失败，原断言为 `0 != 1 : PortAudio must expose exactly one PulseAudio Host API`。这不是产品采集失败。
+- **改了什么：** CI 显式安装系统 PortAudio 与 ALSA 插件，向测试进程注入临时 `ALSA_CONFIG_PATH`（default PCM type pulse）及确切 `PULSE_SOURCE`。测试检查 PortAudio ALSA default PCM，执行原产品采集函数，并在真实录音期间通过服务端 source-output 验证 PID 与目标 source index。PulseAudio 和 PipeWire Pulse 兼容层分别运行，不跳过、不任意回退。
+- **为什么：** 音频服务端与客户端 Host API 是不同层；ALSA pulse PCM 是有效的客户端路径。参考 https://wiki.freedesktop.org/Software/PulseAudio/Documentation/User/PerfectSetup/ 。不修改生产采集逻辑，不覆盖用户系统配置。
+- **验证边界：** 新 head 的 Linux CI 尚待验证；只有真实采集、服务端路由与完整 X11 源码/冻结包检查都通过才判定 CI 完成。实体麦克风、扬声器和真人体验仍需实机验收。不再将虚拟服务端验证标成物理声卡或原生 PulseAudio Host API 认证。
