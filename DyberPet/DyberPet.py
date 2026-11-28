@@ -1275,6 +1275,7 @@ class PetWidget(QWidget):
             Action(QIcon(), self.tr("角色成长记录"), triggered=self._show_growth_panel),
             Action(QIcon(), self.tr("自主探索与收藏"), triggered=self._show_exploration_panel),
             Action(QIcon(), self.tr("角色装扮"), triggered=self._show_wardrobe),
+            Action(QIcon(), self.tr("装扮锚点编辑"), triggered=self._show_wardrobe_calibration),
             self._click_through_action,
             self._perch_action,
             Action(QIcon(), self.tr("回到桌面右下角"), triggered=self._return_to_desktop_corner),
@@ -1432,6 +1433,31 @@ class PetWidget(QWidget):
                                                 self.curr_pet_name)["active"]
         except (WardrobeError, OSError, ValueError, TypeError):
             self._wardrobe_outfit = empty_outfit()
+
+    def _load_wardrobe_renderer(self):
+        from DyberPet.assistant.wardrobe_render import WardrobeRenderer
+        from DyberPet.assistant.wardrobe_calibration import local_manifest
+        from DyberPet.assistant.wardrobe_state import WardrobeError
+        root = Path(basedir) / "res" / "role" / self.curr_pet_name
+        try:
+            manifest = local_manifest(settings.task_data.taskData, self.curr_pet_name)
+            self._wardrobe_renderer = WardrobeRenderer(root, self.pet_conf, manifest=manifest)
+        except (WardrobeError, OSError, ValueError, TypeError) as exc:
+            # A corrupt local override does not replace the user's save.
+            self._wardrobe_renderer = WardrobeRenderer(root, self.pet_conf)
+            self._wardrobe_renderer.error = str(exc)
+
+    def _show_wardrobe_calibration(self):
+        from DyberPet.assistant.wardrobe_calibration_ui import CalibrationDialog
+        if self._doro_live2d_active:
+            QMessageBox.information(self, "装扮锚点编辑", "独立 Live2D 角色不适用逐帧标定。")
+            return
+        role = self.curr_pet_name
+        root = Path(basedir) / "res" / "role" / role
+        dialog = CalibrationDialog(lambda: settings.task_data, role, root, self.pet_conf, self)
+        if dialog.exec() and dialog.saved and self.curr_pet_name == role:
+            self._load_wardrobe_renderer()
+            self.set_img(reposition=False)
 
     def _show_wardrobe(self):
         from DyberPet.assistant.wardrobe_ui import WardrobeDialog
@@ -1602,6 +1628,7 @@ class PetWidget(QWidget):
     
     def refresh_pet(self):
         self._load_wardrobe_selection()
+        self._load_wardrobe_renderer()
         # stop animation thread and start again
         self.stop_thread('Animation')
         self.stop_thread('Interaction')
@@ -1719,9 +1746,7 @@ class PetWidget(QWidget):
         # source PNG canvas sizes vary. Consistent author art is left alone.
         from tools.native_sprite_canvas import NativeSpriteCanvas
         self._sprite_canvas = NativeSpriteCanvas(self.pet_conf)
-        from DyberPet.assistant.wardrobe_render import WardrobeRenderer
-        self._wardrobe_renderer = WardrobeRenderer(Path(basedir) / "res" / "role" / pet_name,
-                                                    self.pet_conf)
+        self._load_wardrobe_renderer()
         self._load_wardrobe_selection()
         
         self.margin_value = 0 #0.1 * max(self.pet_conf.width, self.pet_conf.height) # 用于将widgets调整到合适的大小

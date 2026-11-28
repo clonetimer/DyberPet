@@ -60,6 +60,7 @@ on:
       - "DyberPet/assistant/wardrobe_*.py"
       - "tests/test_assistant_wardrobe*.py"
       - "res/role/Kitty/wardrobe.json"
+      - "res/role/ChrisKitty/wardrobe.json"
       - "tests/test_assistant_autonomy_state.py"
       - "tests/test_assistant_autonomy.py"
       - "DyberPet/assistant/exploration_ui.py"

@@ -44,6 +44,71 @@ class WardrobeQtTests(unittest.TestCase):
         missing.fill(QColor("red"))
         self.assertEqual(renderer.compose(missing, outfit).cacheKey(), missing.cacheKey())
 
+    def test_real_garment_layers_both_bundled_roles_preserve_source(self):
+        from DyberPet.assistant.wardrobe_render import WardrobeRenderer
+        for role, count in (("Kitty",13),("ChrisKitty",5)):
+            root = Path(__file__).resolve().parents[1] / "res" / "role" / role
+            manifest = json.loads((root/"wardrobe.json").read_text(encoding="utf8"))
+            actions = {name:NS(images=[QPixmap(str(p)) for p in
+                       sorted((root/"action").glob(spec["prefix"]+"_*.png"))])
+                       for name,spec in manifest["actions"].items()}
+            r = WardrobeRenderer(root,NS(act_dict=actions))
+            self.assertEqual(len(r.frames), count, r.error)
+            for _,_,source in r.frames:
+                before = source.toImage()
+                vest = r.compose(source,{"body":"vest","head":"none","neck":"none"}).toImage()
+                coat = r.compose(source,{"body":"coat","head":"none","neck":"none"}).toImage()
+                self.assertNotEqual(vest,before)
+                self.assertNotEqual(vest,coat)
+                self.assertEqual(source.toImage(),before)
+                for y in range(source.height()):
+                    for x in range(source.width()):
+                        if before.pixelColor(x,y).alpha() == 0:
+                            self.assertEqual(vest.pixelColor(x,y).alpha(),0)
+
+    def test_local_calibration_uses_actual_frames_and_persists_without_mod_write(self):
+        from DyberPet.assistant.wardrobe_calibration import local_manifest, save_manifest
+        from DyberPet.assistant.wardrobe_calibration_ui import CalibrationDialog
+        from DyberPet.assistant.wardrobe_render import WardrobeRenderer
+        from DyberPet.assistant.wardrobe_state import WardrobeError
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root/"action").mkdir()
+            source = QPixmap(80,80)
+            source.fill(QColor("red"))
+            path = root/"action"/"stand_0.png"
+            self.assertTrue(source.save(str(path)))
+            original = path.read_bytes()
+            (root/"act_conf.json").write_text(json.dumps({"default":{"images":"stand"}}))
+            config = NS(act_dict={"default":NS(images=[source])})
+            store = NS(taskData={},save_data=lambda:None)
+            dialog = CalibrationDialog(lambda:store,"Legacy",root,config)
+            try:
+                self.assertEqual(len(dialog.frames),1)
+                dialog.slot.setCurrentIndex(dialog.slot.findData("body"))
+                dialog._click(.4,.7)
+                self.assertEqual(store.taskData,{})
+                self.assertEqual(dialog.frames[0][3]["body"],[.4,.7,.25])
+                dialog.save_button.click()
+                manifest = local_manifest(store.taskData,"Legacy")
+                self.assertTrue(dialog.saved)
+                self.assertFalse((root/"wardrobe.json").exists())
+                self.assertEqual(path.read_bytes(),original)
+                r = WardrobeRenderer(root,config,manifest=manifest)
+                self.assertEqual(len(r.frames),1)
+                self.assertNotEqual(r.compose(source,{"body":"vest","head":"none","neck":"none"}).toImage(),
+                                    source.toImage())
+                with patch.object(store,"save_data",side_effect=OSError("locked")):
+                    with self.assertRaises(OSError):
+                        save_manifest(store,"Legacy",None)
+                self.assertEqual(local_manifest(store.taskData,"Legacy"),manifest)
+                save_manifest(store,"Legacy",None)
+                self.assertIsNone(local_manifest(store.taskData,"Legacy"))
+            finally:
+                dialog.close()
+                dialog.deleteLater()
+
     def test_changed_frame_digest_falls_back_and_native_canvas_keeps_source_anchor(self):
         from DyberPet.assistant.wardrobe_render import WardrobeRenderer
         from tools.native_sprite_canvas import NativeSpriteCanvas

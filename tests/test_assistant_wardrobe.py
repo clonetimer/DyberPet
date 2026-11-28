@@ -25,10 +25,24 @@ class WardrobeStateTests(unittest.TestCase):
             apply_outfit(store, "Kitty", outfit, "1")
             apply_outfit(store, "Kitty", empty_outfit())
             restored = json.loads(path.read_text(encoding="utf-8"))
-            self.assertEqual(profile_for(restored, "Kitty")["presets"]["1"], outfit)
+            self.assertEqual(profile_for(restored, "Kitty")["presets"]["1"],
+                             {**outfit, "body": "none"})
             self.assertEqual(profile_for(restored, "Kitty")["active"], empty_outfit())
             self.assertEqual(profile_for(restored, "Other")["presets"], {})
             self.assertEqual(restored["r1_growth"], {"version": 1})
+
+    def test_e1_saved_outfit_migrates_on_read_without_mutating_legacy(self):
+        legacy = {"version":1,"profiles":{"Kitty":{"active":{"head":"bow","neck":"ribbon"},
+                   "presets":{"1":{"head":"star","neck":"none"}}}}}
+        data = {KEY:legacy}
+        before = json.dumps(data)
+        p = profile_for(data, "Kitty")
+        self.assertEqual(p["active"]["body"], "none")
+        self.assertEqual(p["presets"]["1"]["body"], "none")
+        self.assertEqual(json.dumps(data), before)
+        store = SimpleNamespace(taskData=data, save_data=lambda: None)
+        apply_outfit(store,"Kitty",{"head":"none","neck":"none","body":"coat"}, "2")
+        self.assertEqual(profile_for(data,"Kitty")["active"]["body"],"coat")
 
     def test_invalid_and_failed_save_keep_data(self):
         data = {"goal": 180}

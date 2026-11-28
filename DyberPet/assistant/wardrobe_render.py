@@ -45,24 +45,24 @@ def _blob(path):
 
 
 class WardrobeRenderer:
-    def __init__(self, role_root, config):
+    def __init__(self, role_root, config, *, manifest=None):
         self._anchors = {}
         self.frames = []
         self._cache = OrderedDict()
         self.error = ""
         role_root = Path(role_root)
         path = role_root / "wardrobe.json"
-        if not path.exists() and not path.is_symlink():
+        if manifest is None and not path.exists() and not path.is_symlink():
             return
         try:
-            self._load(role_root, config)
+            self._load(role_root, config, manifest)
         except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
             self._anchors.clear()
             self.frames.clear()
             self.error = str(exc)
 
-    def _load(self, root, config):
-        raw = _json(root / "wardrobe.json")
+    def _load(self, root, config, manifest=None):
+        raw = _json(root / "wardrobe.json") if manifest is None else manifest
         source_conf = _json(root / "act_conf.json")
         if (not isinstance(raw, dict) or set(raw) != {"version", "actions"}
                 or type(raw["version"]) is not int or raw["version"] != 1
@@ -88,6 +88,8 @@ class WardrobeRenderer:
                 if m:
                     matches.append((int(m.group(1)), file))
             matches.sort(key=lambda pair: pair[0])
+            if len({number for number, _ in matches}) != len(matches):
+                continue
             images = config.act_dict[action].images
             if len(matches) != len(images) or len(images) != len(spec["frames"]):
                 continue
@@ -133,23 +135,46 @@ class WardrobeRenderer:
         if key in self._cache:
             self._cache.move_to_end(key)
             return self._cache[key]
+        out = self.preview(source, outfit, anchors)
+        self._cache[key] = out
+        if len(self._cache) > MAX_CACHE:
+            self._cache.popitem(last=False)
+        return out
+
+    @classmethod
+    def preview(cls, source, outfit, anchors):
+        """Uncached composition shared by the calibration preview and runtime."""
+        outfit = validate_outfit(outfit)
+        layers = [(slot, outfit[slot]) for slot in OPTIONS
+                  if slot in anchors and outfit[slot] != "none"]
+        if not layers or source.isNull():
+            return source
         out = QPixmap(source)
-        painter = QPainter(out)
-        try:
-            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-            for slot, name in layers:
-                x, y, width = anchors[slot]
+        for slot, name in layers:
+            # Garment is its own transparent layer. Clip it to the authored
+            # silhouette; head/neck accessories may extend within the canvas.
+            layer = QPixmap(source.size())
+            layer.fill(Qt.GlobalColor.transparent)
+            painter = QPainter(layer)
+            try:
+                painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+                x, y, width = _anchor(list(anchors[slot]))
                 painter.save()
                 painter.translate(x * source.width(), y * source.height())
                 scale = width * source.width()
                 painter.scale(scale, scale)
-                self._draw(painter, name)
+                cls._draw(painter, name)
                 painter.restore()
-        finally:
-            painter.end()
-        self._cache[key] = out
-        if len(self._cache) > MAX_CACHE:
-            self._cache.popitem(last=False)
+                if slot == "body":
+                    painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_DestinationIn)
+                    painter.drawPixmap(0, 0, source)
+            finally:
+                painter.end()
+            painter = QPainter(out)
+            try:
+                painter.drawPixmap(0, 0, layer)
+            finally:
+                painter.end()
         return out
 
     @staticmethod
@@ -158,7 +183,21 @@ class WardrobeRenderer:
             painter.setPen(QPen(QColor(outline), .045))
             painter.setBrush(QColor(color))
             painter.drawPolygon(QPolygonF([QPointF(x, y) for x, y in points]))
-        if name in ("bow", "ribbon"):
+        if name in ("vest", "coat"):
+            color, dark, light = (("#397ac2", "#254a7d", "#87b9eb") if name == "vest"
+                                  else ("#397c68", "#215044", "#a2c9a6"))
+            polygon([(-.47,-.28),(-.22,-.40),(-.08,-.18),
+                     (0,-.09),(.08,-.18),(.22,-.40),(.47,-.28),
+                     (.48,.34),(-.48,.34)], color, dark)
+            polygon([(-.22,-.39),(-.02,-.08),(-.19,.02),(-.30,-.23)], light, dark)
+            polygon([(.22,-.39),(.02,-.08),(.19,.02),(.30,-.23)], light, dark)
+            painter.setPen(QPen(QColor(dark), .035))
+            painter.drawLine(QPointF(0,-.08), QPointF(0,.34))
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor("#f8dfa2"))
+            for y in (.04, .18):
+                painter.drawEllipse(QRectF(.055,y,.065,.065))
+        elif name in ("bow", "ribbon"):
             color, outline = ("#e76583", "#87304c") if name == "bow" else ("#5aa9ed", "#24588e")
             polygon([(-.5,-.25),(-.08,-.09),(-.08,.09),(-.5,.25)], color, outline)
             polygon([(.5,-.25),(.08,-.09),(.08,.09),(.5,.25)], color, outline)

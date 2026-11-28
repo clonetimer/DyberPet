@@ -29,7 +29,7 @@ class WardrobeDialog(QDialog):
             for key, label in options.items():
                 control.addItem(label, key)
             self.slots[slot] = control
-            form.addRow("头饰" if slot == "head" else "颈饰", control)
+            form.addRow({"head":"头饰", "neck":"颈饰", "body":"服饰"}[slot], control)
         self.preset = QComboBox()
         for key in PRESETS:
             self.preset.addItem("方案 " + key, key)

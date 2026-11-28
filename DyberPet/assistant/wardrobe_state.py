@@ -3,8 +3,9 @@ from copy import deepcopy
 
 KEY = "r1_wardrobe"
 OPTIONS = {
-    "head": {"none": "无", "bow": "绯红蝴蝶结", "star": "金色星饰"},
+    "body": {"none": "无", "vest": "海蓝马甲", "coat": "松绿外套"},
     "neck": {"none": "无", "ribbon": "蓝色领结", "pendant": "碧绿吊坠"},
+    "head": {"none": "无", "bow": "绯红蝴蝶结", "star": "金色星饰"},
 }
 PRESETS = ("1", "2", "3")
 
@@ -18,11 +19,12 @@ def empty_outfit():
 
 
 def validate_outfit(value):
-    if (not isinstance(value, dict) or set(value) != set(OPTIONS)
-            or any(not isinstance(value[k], str) or value[k] not in OPTIONS[k]
-                   for k in OPTIONS)):
+    if (not isinstance(value, dict) or set(value) not in (set(OPTIONS), {"head", "neck"})
+            or any(not isinstance(v, str) or v not in OPTIONS[k]
+                   for k, v in value.items())):
         raise WardrobeError("装扮方案无效")
-    return dict(value)
+    # E1 outfits lack body: migrate in memory without overwriting the save on read.
+    return {**empty_outfit(), **value}
 
 
 def _valid_role(role):
@@ -45,7 +47,11 @@ def read_state(data):
         validate_outfit(profile["active"])
         for outfit in profile["presets"].values():
             validate_outfit(outfit)
-    return deepcopy(state)
+    normalized = deepcopy(state)
+    for profile in normalized["profiles"].values():
+        profile["active"] = validate_outfit(profile["active"])
+        profile["presets"] = {k: validate_outfit(v) for k, v in profile["presets"].items()}
+    return normalized
 
 
 def profile_for(data, role):
