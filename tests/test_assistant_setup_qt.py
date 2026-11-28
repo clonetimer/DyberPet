@@ -260,6 +260,52 @@ class AssistantSetupQtTests(unittest.TestCase):
         self.assertNotIn("obsolete", self.dialog.voice_status.text())
         self.assertIn("检查", self.dialog.voice_status.text())
 
+    def test_role_model_override_saved_and_restored_without_cross_role_leak(self):
+        from DyberPet.assistant.preferences import load, save
+        path = Path(self.tmp.name) / "routes.json"
+        self.dialog.llm_model.setText("shared")
+        with patch("DyberPet.assistant.ui.save_preferences",
+                   side_effect=lambda data: save(data,path)):
+            self.dialog.save_preferences()
+            self.dialog.independent_model.setChecked(True)
+            self.dialog.llm_endpoint.setText("http://127.0.0.1:11434")
+            self.dialog.llm_model.setText("doro-private")
+            self.dialog.save_preferences()
+            self.assertEqual(load(path)["llm_model"],"shared")
+            self.assertEqual(load(path)["model_profiles"]["Doro"]["llm_model"],"doro-private")
+            self.dialog.llm_model.setText("unsaved-private")
+            self.dialog.set_character("PersonalGenshinNahida")
+            self.assertFalse(self.dialog.independent_model.isChecked())
+            self.assertEqual(self.dialog.llm_model.text(),"shared")
+            self.assertEqual(self.dialog.llm_endpoint.text(),"http://127.0.0.1:1234")
+            self.dialog.set_character("Doro")
+            self.assertTrue(self.dialog.independent_model.isChecked())
+            self.assertEqual(self.dialog.llm_model.text(),"doro-private")
+            self.assertEqual(self.dialog.llm_endpoint.text(),"http://127.0.0.1:11434")
+            self.dialog.independent_model.setChecked(False)
+            self.dialog.save_preferences()
+            self.assertNotIn("Doro",load(path)["model_profiles"])
+
+    def test_service_shortcut_clears_old_model_and_cancels_discovery(self):
+        release, entered = self.gate(), threading.Event()
+        def discover(*args, **kwargs):
+            entered.set()
+            release.wait(2)
+            return ["old-server-model"]
+        self.dialog.llm_model.setText("old")
+        with patch("DyberPet.assistant.ui.list_local_models",side_effect=discover):
+            self.dialog.detect_models()
+            self.wait_for(entered.is_set)
+            index = self.dialog.model_service.findData("http://127.0.0.1:11434")
+            self.dialog.model_service.setCurrentIndex(index)
+            self.dialog.model_service.activated.emit(index)
+            self.assertEqual(self.dialog.llm_model.text(),"")
+            self.assertEqual(self.dialog.llm_endpoint.text(),"http://127.0.0.1:11434")
+            release.set()
+            self.wait_for(lambda:self.dialog._job is None)
+        self.assertNotIn("old-server-model",self.dialog._model_catalog)
+        self.assertEqual(self.dialog.llm_model.text(),"")
+
     def test_settings_persist_selected_model_as_original_string_schema(self):
         from DyberPet.assistant.preferences import load, save
         prefs_path = Path(self.tmp.name) / "prefs.json"

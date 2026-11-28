@@ -42,6 +42,7 @@ from .character_audio import (
     play as play_character_audio,
 )
 from .preferences import load as load_preferences, save as save_preferences, defaults as default_preferences
+from .model_routing import ModelRouting, LOCAL_PRESETS
 from .conversation_store import CompanionStore
 from .task_plan import TaskSession
 from .task_planner import generate_task_plan
@@ -189,6 +190,8 @@ class PetAssistantDialog(QDialog):
         except (OSError, ValueError, KeyError) as exc:
             self._prefs = default_preferences()
             self._prefs_error = str(exc)
+        self._model_routing = ModelRouting(self._prefs)
+        self._model_route_updating = False
         self._build_ui()
         self.voice_conversation = VoiceConversation(self)
         self._activity_timer = QTimer(self)
@@ -202,6 +205,8 @@ class PetAssistantDialog(QDialog):
         self.auto_speak.toggled.connect(self._auto_read_timer.stop)
         self.llm_endpoint.textChanged.connect(self._model_endpoint_changed)
         self.llm_model.textChanged.connect(self._model_choice_changed)
+        self.independent_model.toggled.connect(self._model_scope_changed)
+        self.model_service.activated.connect(self._model_service_selected)
         self.voice_model.textChanged.connect(self._voice_path_changed)
         for editor in (self.llm_endpoint, self.llm_model, self.voice_model, self.ppl_endpoint):
             editor.textChanged.connect(self.voice_conversation.configuration_changed)
@@ -275,6 +280,18 @@ class PetAssistantDialog(QDialog):
         self.ppl_snapshot_button.clicked.connect(self.load_ppl_snapshot)
         form.addRow(self.ppl_snapshot_button)
 
+        self.independent_model = QCheckBox("为当前角色单独配置模型")
+        self.independent_model.setToolTip(
+            "默认共享全局模型；勾选后可为当前角色保存不同模型。未保存的角色专属修改在切换时丢弃。")
+        form.addRow(self.independent_model)
+        self.model_scope_label = QLabel()
+        self.model_scope_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.model_scope_label.setWordWrap(True)
+        form.addRow(self.model_scope_label)
+        self.model_service = QComboBox()
+        for label, address in LOCAL_PRESETS:
+            self.model_service.addItem(label, address)
+        form.addRow("本地服务快捷地址", self.model_service)
         self.llm_endpoint = QLineEdit(DEFAULT_CHAT_URL)
         self.model_selector = QComboBox()
         self.model_selector.setEditable(True)
@@ -293,7 +310,7 @@ class PetAssistantDialog(QDialog):
         model_row.addWidget(self.detect_button)
         form.addRow("聊天模型", model_row)
         self.model_status = QLabel(
-            "尚未检查连接；启动 LM Studio 本地服务后，点击“检查连接 / 刷新模型”。")
+            "尚未检查连接；启动支持 OpenAI 兼容接口的本地服务后，点击“检查连接 / 刷新模型”。")
         self.model_status.setWordWrap(True)
         self.model_status.setTextFormat(Qt.TextFormat.PlainText)
         form.addRow(self.model_status)
@@ -555,6 +572,8 @@ class PetAssistantDialog(QDialog):
     def set_character(self, name: str):
         if self.character_name == name:
             return
+        if not self.independent_model.isChecked():
+            self._model_routing.remember_global(self._current_model_route())
         self._invalidate_assistant_scope("角色已切换，旧任务草案已取消。")
         if self._listen_stop_event is not None:
             self._listen_stop_event.set()
@@ -566,6 +585,7 @@ class PetAssistantDialog(QDialog):
         self._finish_speech_visuals()
         self._stream_reply_open = False
         self.character_name = name
+        self._apply_character_model()
         self._apply_character_audio()
         self.setWindowTitle("桌宠助手 · " + name)
         self._compact_title.setText("与 " + name + " 聊天")
@@ -916,8 +936,7 @@ class PetAssistantDialog(QDialog):
         profile = self._voice_profiles.get(self.character_name, {})
         self.audio_settings.set_values(prefs.get("microphone"),
                                        profile.get("voice_id", ""), profile.get("rate", 170))
-        self.llm_endpoint.setText(prefs["llm_url"])
-        self.llm_model.setText(prefs["llm_model"])
+        self._apply_character_model()
         self.ppl_endpoint.setText(prefs["ppl_url"])
         self.voice_model.setText(prefs["voice_model"])
         self.ppl_enabled.setChecked(prefs["ppl_enabled"])
@@ -928,11 +947,75 @@ class PetAssistantDialog(QDialog):
         if saved in PERSONAS:
             self.persona.setCurrentIndex(self.persona.findData(saved))
 
+    def _current_model_route(self):
+        return {"llm_url": self.llm_endpoint.text().strip(),
+                "llm_model": self.llm_model.text().strip()}
+
+    def _update_model_route_label(self):
+        independent = self.independent_model.isChecked()
+        self.model_scope_label.setText(
+            ("当前角色独立模型：" + self.character_name) if independent
+            else "当前使用全局共享模型")
+        address = self.llm_endpoint.text().strip().rstrip("/")
+        blocked = self.model_service.blockSignals(True)
+        try:
+            self.model_service.setCurrentIndex(max(0, self.model_service.findData(address)))
+        finally:
+            self.model_service.blockSignals(blocked)
+
+    def _apply_model_route(self, route, independent):
+        # Batched update: no intermediate stale endpoint/model pair and no
+        # recursive checkbox/voice/configuration signals while loading a route.
+        self._model_route_updating = True
+        editors = (self.independent_model, self.llm_endpoint,
+                   self.model_selector, self.llm_model)
+        previous = [control.blockSignals(True) for control in editors]
+        try:
+            self.independent_model.setChecked(independent)
+            self.llm_endpoint.setText(route["llm_url"])
+            self._model_catalog_endpoint = None
+            self._replace_model_choices(())
+            self.model_selector.setEditText(route["llm_model"])
+        finally:
+            for control, value in zip(editors, previous):
+                control.blockSignals(value)
+            self._model_route_updating = False
+        self._model_check_revision += 1
+        self._update_model_route_label()
+        self.model_status.setText("模型配置已载入；请重新检查连接。")
+
+    def _apply_character_model(self):
+        self._apply_model_route(self._model_routing.route_for(self.character_name),
+                                self._model_routing.independent(self.character_name))
+
+    def _model_scope_changed(self, independent):
+        if self._model_route_updating:
+            return
+        current = self._current_model_route()
+        if independent:
+            self._model_routing.remember_global(current)
+            route = self._model_routing.profiles.get(self.character_name, current)
+        else:
+            route = self._model_routing.global_draft
+        # Existing scope invalidation cancels old work, attachments and plans.
+        self._invalidate_assistant_scope("模型配置范围已切换；旧任务和附件已取消。",
+                                         stop_reason="configuration_changed")
+        self._apply_model_route(route, independent)
+        self.status.setText("模型配置范围已切换；保存助手设置后才会跨重启保留。")
+
+    def _model_service_selected(self, _index):
+        address = self.model_service.currentData()
+        if not address or address == self.llm_endpoint.text().strip().rstrip("/"):
+            return
+        self._invalidate_assistant_scope("本地服务已切换；旧任务和附件已取消。",
+                                         stop_reason="configuration_changed")
+        self._apply_model_route({"llm_url": address, "llm_model": ""},
+                                self.independent_model.isChecked())
+        self.status.setText("已选择本地服务地址，请启动服务并检查连接，重新选择模型。")
+
     def save_preferences(self):
         prefs = dict(self._prefs)
         prefs.update({
-            "llm_url": self.llm_endpoint.text().strip(),
-            "llm_model": self.llm_model.text().strip(),
             "ppl_url": self.ppl_endpoint.text().strip(),
             "voice_model": self.voice_model.text().strip(),
             "microphone": self.audio_settings.microphone(),
@@ -945,8 +1028,13 @@ class PetAssistantDialog(QDialog):
         prefs["personas"] = dict(prefs["personas"])
         prefs["personas"][self.character_name] = self.persona.currentData()
         try:
+            independent = self.independent_model.isChecked()
+            prefs.update(self._model_routing.saved_values(
+                self._prefs, self.character_name, independent, self._current_model_route()))
             save_preferences(prefs)
             self._prefs = prefs
+            self._model_routing.committed(prefs, independent)
+            self._update_model_route_label()
             self.status.setText("配置已保存；聊天历史独立保存在本机，PPL 快照仅本次会话有效。")
         except (OSError, ValueError) as exc:
             self._job_error("配置保存失败：" + str(exc))
@@ -1574,6 +1662,7 @@ class PetAssistantDialog(QDialog):
         self.model_status.setText("服务可连接。" + note + "尚未验证生成，列表不代表已加载。")
 
     def _model_endpoint_changed(self, _text):
+        self._update_model_route_label()
         self._trial_configuration_changed()
         self._model_check_revision += 1
         self._model_catalog_endpoint = None
@@ -1647,7 +1736,7 @@ class PetAssistantDialog(QDialog):
             self.llm_endpoint.setFocus()
             return False
         model = self.llm_model.text().strip()
-        if not model or len(model) > 120 or any(ord(ch) < 32 or ord(ch) == 127 for ch in model):
+        if not model or len(model) > 120 or not model.isprintable():
             detail = "请选择或填写聊天模型 ID；可先点击“检查连接 / 刷新模型”。"
             self.model_status.setText(detail)
             self.status.setText(detail + " 输入与附件已保留。")

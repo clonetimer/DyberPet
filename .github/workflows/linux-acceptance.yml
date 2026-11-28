@@ -55,6 +55,11 @@ on:
       - "DyberPet/assistant/growth.py"
       - "DyberPet/assistant/growth_ui.py"
       - "DyberPet/assistant/exploration.py"
+      - "DyberPet/assistant/model_routing.py"
+      - "DyberPet/assistant/preferences.py"
+      - "DyberPet/assistant/ui.py"
+      - "tests/test_assistant_model_routing.py"
+      - "tests/test_assistant_setup_qt.py"
       - "DyberPet/assistant/autonomy.py"
       - "DyberPet/assistant/autonomy_state.py"
       - "DyberPet/assistant/wardrobe_*.py"
@@ -279,6 +284,12 @@ jobs:
             python -m unittest discover -s tests -p "test_assistant_wardrobe_qt.py" -v
           xvfb-run -a -s "-screen 0 1280x800x24" env QT_QPA_PLATFORM=xcb \
             python -m unittest discover -s tests -p "test_assistant_custom_role_integration_qt.py" -v
+      - name: Verify role-specific local model routing under X11
+        shell: bash
+        run: |
+          python -m unittest discover -s tests -p "test_assistant_model_routing.py" -v
+          xvfb-run -a -s "-screen 0 1280x800x24" env QT_QPA_PLATFORM=xcb \
+            python -m unittest discover -s tests -p "test_assistant_setup_qt.py" -v
       - name: Start actual character management GUI under X11
         shell: bash
         run: |
