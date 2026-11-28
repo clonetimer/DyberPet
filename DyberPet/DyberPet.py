@@ -458,6 +458,7 @@ class PetWidget(QWidget):
         self._companion_group.promote_requested.connect(self._promote_companion)
         self._companion_group.warning.connect(self._companion_warning)
         self._room_dialog = None
+        self._companion_group.changed.connect(self._close_companion_room)
 
         # 鼠标拖拽初始属性
         self.is_follow_mouse = False
@@ -1453,6 +1454,17 @@ class PetWidget(QWidget):
         if dialog is not None:
             dialog.reject()
 
+    def _room_social_available(self):
+        assistant = getattr(self,"_pet_assistant",None)
+        phase = getattr(self,"_assistant_interaction_state",None)
+        return (self.isVisible() and not self._doro_live2d_active
+                and not self._quiet_desktop and not self._minimal_desktop
+                and not settings.focus_timer_on and not settings.draging
+                and not self.is_follow_mouse and settings.pet_data.hp_tier>1
+                and (phase is None or phase[1]=="idle")
+                and not getattr(self,"_assistant_voice_active",False)
+                and (assistant is None or not assistant.isVisible()))
+
     def _show_companion_room(self):
         from DyberPet.assistant.room_ui import RoomDialog
         if self._doro_live2d_active:
@@ -1464,7 +1476,8 @@ class PetWidget(QWidget):
         members = (self.curr_pet_name,*self._companion_group.windows)
         art = tuple(window.art for window in self._companion_group.windows.values())
         dialog = RoomDialog(lambda:settings.task_data,Path(basedir)/"res"/"role",
-                            members,art,self,collection_roles=tuple(self.pets))
+                            members,art,self,collection_roles=tuple(self.pets),
+                            social_available=self._room_social_available)
         self._room_dialog = dialog
         try:
             dialog.exec()

@@ -1,9 +1,9 @@
 """Native Qt room with original vector furniture and real role art."""
-from time import monotonic
+from time import monotonic,time
 
 from PySide6.QtCore import Qt,QRectF,QPointF,QTimer,Signal
 from PySide6.QtGui import QColor,QPainter,QPen,QBrush,QPixmap,QPolygonF,QFont
-from PySide6.QtWidgets import (QComboBox,QDialog,QDialogButtonBox,QHBoxLayout,QLabel,
+from PySide6.QtWidgets import (QCheckBox,QComboBox,QDialog,QDialogButtonBox,QHBoxLayout,QLabel,
                                QListWidget,QPushButton,QVBoxLayout,QWidget)
 
 from .room_state import (COLS,ROWS,THEMES,FURNITURE,RoomError,default_room,read_room,
@@ -11,6 +11,9 @@ from .room_state import (COLS,ROWS,THEMES,FURNITURE,RoomError,default_room,read_
 from .exploration import ROUTES,ExplorationError
 from .growth import GrowthError
 from .companion_assets import CompanionError,load_idle,installed_roles
+from .autonomy_state import MoodError
+from .social_state import (SocialError,KINDS,AUTO_WAIT,EVENT_SECONDS,plan,next_auto,
+                           complete,relationship,relationship_label,scene_positions)
 
 W,H = 720,420
 GRID = QRectF(36,132,648,180)
@@ -32,6 +35,8 @@ class RoomCanvas(QWidget):
         self._background = None
         self._owned = {}
         self._frames = {}
+        self.social_event = None
+        self.social_started = 0.
         self.setMinimumSize(420,245)
         self.setMouseTracking(False)
         self._timer = QTimer(self)
@@ -51,6 +56,11 @@ class RoomCanvas(QWidget):
         self.room = room
         self._owned = owned
         self._background = None
+        self.update()
+
+    def set_social(self,event=None,started=0.):
+        self.social_event=event
+        self.social_started=started
         self.update()
 
     def _viewport(self):
@@ -186,8 +196,22 @@ class RoomCanvas(QWidget):
             p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform,True)
             p.drawPixmap(0,0,self._background)
             now=monotonic()
+            roles=[art.role for art in self.arts]
+            slots=scene_positions(roles,self.room)
+            event=self.social_event
+            progress=0.
+            if event is not None:
+                elapsed=max(0.,now-self.social_started)
+                # Smooth local scene transition and return. No manufactured
+                # walking animation: use the character's real idle frames.
+                progress=max(0.,min(1.,elapsed/1.2,(EVENT_SECONDS-elapsed)/1.2))
+                progress=progress*progress*(3-2*progress)
+                goals=scene_positions(roles,self.room,event)
+                slots={r:x+(goals[r]-x)*progress for r,x in slots.items()}
             for i,art in enumerate(self.arts):
-                index=int(max(0.,now-self.start)/art.refresh)%len(art.frames)
+                resting=(event is not None and event.kind=="rest" and art.role in event.roles
+                         and progress>.95)
+                index=0 if resting else int(max(0.,now-self.start)/art.refresh)%len(art.frames)
                 cached=self._frames.get(art.role)
                 if cached is None or cached[0]!=index:
                     source=art.frames[index]
@@ -198,28 +222,41 @@ class RoomCanvas(QWidget):
                     self._frames[art.role]=(index,picture)
                 else:
                     picture=cached[1]
-                cx=W*(i+1)/(len(self.arts)+1)
+                cx=slots[art.role]
                 self._ellipse(p,cx-28,391,56,10,"#4f6a5149")
                 p.drawPixmap(round(cx-picture.width()/2),390-picture.height(),picture)
                 p.setFont(QFont("",9))
                 p.setPen(_color(THEMES[self.room["theme"]][4]))
                 p.drawText(QRectF(cx-85,399,170,18),Qt.AlignmentFlag.AlignCenter,art.role[:25])
+            if event is not None and set(event.roles).issubset(slots):
+                center=sum(slots[r] for r in event.roles)/2
+                self._rect(p,center-78,300,156,28,"#f9f0df",8,"#9d866c")
+                p.setPen(_color("#54473f"))
+                p.setFont(QFont("",10))
+                p.drawText(QRectF(center-78,300,156,28),Qt.AlignmentFlag.AlignCenter,KINDS[event.kind][0])
         finally:
             p.end()
 
     def release(self):
         self._timer.stop()
+        self.social_event=None
         self.arts=()
         self._frames.clear()
         self._background=None
 
 
 class RoomDialog(QDialog):
-    def __init__(self,store,root,roles,group_arts=(),parent=None,*,collection_roles=None):
+    def __init__(self,store,root,roles,group_arts=(),parent=None,*,collection_roles=None,
+                 social_available=None,clock=monotonic,wall_clock=time):
         super().__init__(parent)
         self.setWindowTitle("我的房间")
         self.resize(760,640)
         self._store=store
+        self._clock,self._wall_clock=clock,wall_clock
+        self._social_available=social_available or (lambda:True)
+        self._social_event=None
+        self._event_started=0.
+        self._auto_since=None
         self._roles=tuple(dict.fromkeys(roles))[:3]
         # A shared home should keep all installed roles' earned collections
         # even if their owners are not currently in the visiting ensemble.
@@ -263,7 +300,7 @@ class RoomDialog(QDialog):
             self.furniture.addItem(name,key)
         self.furniture.addItem("移除家具","remove")
         row.addWidget(self.furniture,1)
-        self.preview_button=QPushButton("隐藏布置网格")
+        self.preview_button=QPushButton("进入观赏模式")
         self.preview_button.setCheckable(True)
         self.preview_button.toggled.connect(self._toggle_preview)
         row.addWidget(self.preview_button)
@@ -285,8 +322,37 @@ class RoomDialog(QDialog):
         row.addWidget(self.remove_display)
         layout.addLayout(row)
         self.display=QListWidget()
-        self.display.setFixedHeight(82)
+        self.display.setFixedHeight(58)
         layout.addWidget(self.display)
+        social_row=QHBoxLayout()
+        self.pair=QComboBox()
+        from itertools import combinations
+        for a,b in combinations([art.role for art in arts],2):
+            self.pair.addItem(a+" · "+b,(a,b))
+        social_row.addWidget(self.pair,1)
+        self.activity=QComboBox()
+        self.activity.addItem("根据性格选择",None)
+        for key,(label,_,_) in KINDS.items():
+            self.activity.addItem(label,key)
+        social_row.addWidget(self.activity)
+        self.interact_button=QPushButton("一起活动")
+        self.interact_button.clicked.connect(self._manual_interaction)
+        social_row.addWidget(self.interact_button)
+        self.stop_interaction=QPushButton("停止")
+        self.stop_interaction.clicked.connect(self._cancel_interaction)
+        social_row.addWidget(self.stop_interaction)
+        layout.addLayout(social_row)
+        self.auto_social=QCheckBox("本次房间自动互动（仅观赏模式，默认关闭）")
+        self.auto_social.toggled.connect(self._auto_changed)
+        layout.addWidget(self.auto_social)
+        self.social_status=QLabel("伙伴互动独立保存；不发放养成奖励。")
+        self.social_status.setWordWrap(True)
+        self.social_status.setTextFormat(Qt.TextFormat.PlainText)
+        layout.addWidget(self.social_status)
+        self.pair.currentIndexChanged.connect(self._sync_social_controls)
+        self._social_timer=QTimer(self)
+        self._social_timer.setInterval(500)
+        self._social_timer.timeout.connect(self._social_tick)
         self.status=QLabel("；".join(notes) if notes else "布置仅为预览，保存后生效。")
         self.status.setTextFormat(Qt.TextFormat.PlainText)
         self.status.setWordWrap(True)
@@ -301,6 +367,127 @@ class RoomDialog(QDialog):
         self.theme.currentIndexChanged.connect(self._change_theme)
         self.canvas.cell_clicked.connect(self._place)
         self._sync_display()
+        self._sync_social_controls()
+
+    def showEvent(self,event):
+        super().showEvent(event)
+        if self.pair.count():
+            self._social_timer.start()
+
+    def hideEvent(self,event):
+        self._social_timer.stop()
+        self._cancel_interaction()
+        self._auto_since=None
+        super().hideEvent(event)
+
+    def _room_roles(self):
+        return tuple(art.role for art in self.canvas.arts)
+
+    def _social_ready(self):
+        return (self._valid and self.isVisible() and not self.canvas.editing
+                and self.pair.count()>0 and bool(self._social_available()))
+
+    def _sync_social_controls(self,*_args):
+        active=self._social_event is not None
+        self.interact_button.setEnabled(self._social_ready() and not active)
+        self.stop_interaction.setEnabled(active)
+        self.auto_social.setEnabled(self.pair.count()>0 and self._valid)
+        self.pair.setEnabled(not active)
+        self.activity.setEnabled(not active)
+        for control in (self.theme,self.furniture,self.preview_button,self.add_display,
+                        self.remove_display,self.save_button):
+            if active:
+                control.setEnabled(False)
+            else:
+                control.setEnabled(True)
+        if not active:
+            self.add_display.setEnabled(bool(self.owned))
+            self.remove_display.setEnabled(bool(self.room["display"]))
+            self.save_button.setEnabled(self._valid)
+        pair=self.pair.currentData()
+        if pair and not active:
+            try:
+                row=relationship(self._store().taskData,*pair)
+                self.social_status.setText("{} · {} / 100 · {} 次互动。切换观赏模式后可一起活动。".format(
+                    relationship_label(row["points"]),row["points"],row["events"]))
+            except (SocialError,OSError,ValueError,TypeError) as exc:
+                self.interact_button.setEnabled(False)
+                self.auto_social.setEnabled(False)
+                self.social_status.setText(str(exc))
+
+    def _auto_changed(self,enabled):
+        self._auto_since=self._clock() if enabled and self._social_ready() else None
+        if not enabled and self._social_event is not None and self._social_event.auto:
+            self._cancel_interaction()
+
+    def _start_interaction(self,event):
+        if not self._social_ready() or self._social_event is not None:
+            return False
+        self._social_event=event
+        self._event_started=self._clock()
+        self.canvas.set_social(event,monotonic())
+        self._sync_social_controls()
+        self.social_status.setText("与伙伴进行：{}；完成后保存关系记录。".format(KINDS[event.kind][0]))
+        return True
+
+    def _manual_interaction(self):
+        if not self._social_ready() or self._social_event is not None:
+            return
+        try:
+            event=plan(self._store().taskData,self.room,self.pair.currentData(),
+                       self._room_roles(),int(self._wall_clock()),kind=self.activity.currentData())
+            self._start_interaction(event)
+        except (SocialError,MoodError,ExplorationError,RoomError,GrowthError,OSError,ValueError,TypeError) as exc:
+            self.social_status.setText(str(exc))
+
+    def _cancel_interaction(self):
+        if self._social_event is None:
+            return
+        self._social_event=None
+        self.canvas.set_social()
+        self._auto_since=None
+        self._sync_social_controls()
+        self.social_status.setText("互动已停止；未记录本次关系变化。")
+
+    def _social_tick(self):
+        now=self._clock()
+        if not self._social_ready():
+            self._auto_since=None
+            self._cancel_interaction()
+            self.interact_button.setEnabled(False)
+            return
+        if self._social_event is not None:
+            if now-self._event_started<EVENT_SECONDS:
+                return
+            event=self._social_event
+            self._social_event=None
+            self.canvas.set_social()
+            self._auto_since=now
+            self._sync_social_controls()
+            try:
+                row=complete(self._store(),self.room,event,self._room_roles(),int(self._wall_clock()))
+                self.social_status.setText("完成：{} · {}（{} / 100，{} 次互动）".format(
+                    KINDS[event.kind][0],relationship_label(row["points"]),row["points"],row["events"]))
+            except (SocialError,MoodError,ExplorationError,RoomError,GrowthError,OSError,ValueError,TypeError) as exc:
+                self.social_status.setText("本次互动未记录："+str(exc))
+            return
+        self.interact_button.setEnabled(True)
+        if not self.auto_social.isChecked():
+            self._auto_since=None
+            return
+        if self._auto_since is None:
+            self._auto_since=now
+        if now-self._auto_since<AUTO_WAIT:
+            return
+        # No repeating write or model request. Try one event per waiting
+        # interval even when all roles are busy or in cooldown.
+        self._auto_since=now
+        try:
+            event=next_auto(self._store().taskData,self.room,self._room_roles(),int(self._wall_clock()))
+            if event is not None:
+                self._start_interaction(event)
+        except (SocialError,MoodError,ExplorationError,RoomError,GrowthError,OSError,ValueError,TypeError) as exc:
+            self.social_status.setText("自动互动暂不可用："+str(exc))
 
     def _refresh(self):
         self.canvas.set_room(self.room,self.owned)
@@ -312,10 +499,14 @@ class RoomDialog(QDialog):
 
     def _toggle_preview(self,enabled):
         self.canvas.editing=not enabled
-        self.preview_button.setText("显示布置网格" if enabled else "隐藏布置网格")
+        self.preview_button.setText("返回布置" if enabled else "进入观赏模式")
+        self._auto_since=None
         self._refresh()
+        self._sync_social_controls()
 
     def _place(self,col,row):
+        if self._social_event is not None:
+            return
         item=self.furniture.currentData()
         try:
             self.room=(remove_at(self.room,col,row) if item=="remove"
@@ -350,7 +541,7 @@ class RoomDialog(QDialog):
             self._refresh()
 
     def _save(self):
-        if not self._valid:
+        if not self._valid or self._social_event is not None:
             return
         try:
             self.room=save_room(self._store(),self.room,self._collection_roles)
@@ -361,5 +552,7 @@ class RoomDialog(QDialog):
         self.accept()
 
     def done(self,code):
+        self._social_timer.stop()
+        self._cancel_interaction()
         self.canvas.release()
         super().done(code)

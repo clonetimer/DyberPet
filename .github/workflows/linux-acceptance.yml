@@ -61,6 +61,8 @@ on:
       - "DyberPet/assistant/companion_*.py"
       - "tests/test_assistant_companion_group_qt.py"
       - "DyberPet/assistant/room_*.py"
+      - "DyberPet/assistant/social_state.py"
+      - "tests/test_assistant_social.py"
       - "tests/test_assistant_room*.py"
       - "DyberPet/assistant/action_runtime.py"
       - "tests/test_assistant_desktop_actions*.py"
@@ -323,6 +325,7 @@ jobs:
         shell: bash
         run: |
           python -m unittest discover -s tests -p "test_assistant_room.py" -v
+          python -m unittest discover -s tests -p "test_assistant_social.py" -v
           xvfb-run -a -s "-screen 0 1280x800x24" env QT_QPA_PLATFORM=xcb \
             DYBERPET_ROOM_EVIDENCE="$RUNNER_TEMP/r1-g2-evidence/room-bundled-roles.png" \
             python -m unittest discover -s tests -p "test_assistant_room_qt.py" -v
