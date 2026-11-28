@@ -17,6 +17,7 @@ from typing import Dict, Optional
 
 from .files import PetWorkspace, WorkspaceError
 from .preferences import default_preference_path
+from .desktop_actions import prepare_launch, launch_approved, read_local_text
 
 APPROVAL_TTL_SECONDS = 60
 MAX_AUDIT_ROWS = 2000
@@ -30,7 +31,9 @@ class ActionDenied(RuntimeError):
 class ActionRuntime:
     """Small allow-list executor with one-shot approvals and local audit."""
 
-    ALLOWED_ACTIONS = frozenset(("create_file", "create_note", "trash_file", "restore_file", "read_file"))
+    DESKTOP_ACTIONS = frozenset(("launch_application", "open_workspace", "view_text"))
+    ALLOWED_ACTIONS = frozenset(("create_file", "create_note", "trash_file", "restore_file",
+                                 "read_file")) | DESKTOP_ACTIONS
     MAX_MODEL_FILE_CONTEXT_CHARS = 16000
 
     def __init__(self, workspace: PetWorkspace, audit_path: Optional[Path] = None,
@@ -138,7 +141,29 @@ class ActionRuntime:
         workspace = self.workspace
         args = dict(arguments)
         target = ""
-        if action in ("create_file", "create_note"):
+        if action in self.DESKTOP_ACTIONS:
+            if action == "launch_application":
+                if set(args) != {"app_id"} or type(args["app_id"]) is not str or args["app_id"] not in ("calculator", "editor"):
+                    raise ActionDenied("Choose a fixed application; arbitrary commands and arguments are disabled")
+                args = prepare_launch(args["app_id"])
+                target = args["executable"]
+                preview = "启动本机系统应用（无额外参数）：\n" + target
+            elif action == "open_workspace":
+                if args:
+                    raise ActionDenied("Only the current authorized workspace may be opened")
+                args = prepare_launch("workspace", workspace)
+                target = args["directory"]
+                preview = ("使用以下固定文件管理器打开当前工作区：\n"
+                           + args["executable"] + "\n目录：" + target)
+            else:
+                if set(args) != {"name"} or type(args["name"]) is not str:
+                    raise ActionDenied("Choose one existing workspace text file")
+                snapshot = read_local_text(workspace,args["name"])
+                args = {k: snapshot[k] for k in ("name","sha256","identity")}
+                target = snapshot["path"]
+                preview = ("在桌宠内只读查看 UTF-8 文本（不执行、不发送 AI）：\n"
+                           + target + "\nSHA-256：" + args["sha256"])
+        elif action in ("create_file", "create_note"):
             name = workspace.validate_name(args.get("name", ""))
             content = args.get("content", "")
             if not isinstance(content, str):
@@ -224,10 +249,18 @@ class ActionRuntime:
                 self._record(request_id, pending["action"], pending["target"],
                              "denied", "User declined the action")
                 return False
+            if pending["approved"]:
+                raise ActionDenied("Action has already been approved")
+            # If the approval audit cannot be written, no executable grant
+            # may remain in memory.
+            try:
+                self._record(request_id, pending["action"], pending["target"],
+                             "approved", "Explicit UI confirmation")
+            except Exception:
+                self._pending.pop(request_id, None)
+                raise
             pending["approved"] = True
             pending["approved_at"] = time.monotonic()
-            self._record(request_id, pending["action"], pending["target"],
-                         "approved", "Explicit UI confirmation")
             return True
 
     def execute(self, request_id: str) -> dict:
@@ -240,7 +273,7 @@ class ActionRuntime:
             raise ActionDenied("Action request is missing, expired or already consumed")
         if not pending["approved"]:
             raise ActionDenied("Action has not been approved by the user")
-        if time.monotonic() - pending["approved_at"] > self.approval_ttl:
+        if time.monotonic() - pending["created"] > self.approval_ttl:
             self._pending.pop(request_id, None)
             self._record(request_id, pending["action"], pending["target"],
                          "expired", "Approval expired before execution")
@@ -259,6 +292,13 @@ class ActionRuntime:
             elif action == "restore_file":
                 result = workspace.restore(args["key"])
                 value = {"path": str(result), "name": result.name}
+            elif action in ("launch_application", "open_workspace"):
+                value = launch_approved(args, workspace if action == "open_workspace" else None)
+            elif action == "view_text":
+                snapshot = read_local_text(workspace,args["name"])
+                if (snapshot["sha256"],snapshot["identity"]) != (args["sha256"],args["identity"]):
+                    raise ActionDenied("Selected file changed after approval; review and approve it again")
+                value = {k:snapshot[k] for k in ("name","path","content")}
             elif action == "read_file":
                 path = workspace.root / args["name"]
                 if path.is_symlink() or not path.is_file():
@@ -282,7 +322,9 @@ class ActionRuntime:
             raise
         audit_warning = ""
         try:
-            self._record(request_id, action, pending["target"], "executed", "Completed successfully")
+            detail = ("Native process launch submitted; GUI presence not verified"
+                      if action in ("launch_application","open_workspace") else "Completed successfully")
+            self._record(request_id, action, pending["target"], "executed", detail)
         except Exception as exc:
             # The file action has already completed. Never report it as failed
             # or invite a duplicate retry just because the audit volume failed.

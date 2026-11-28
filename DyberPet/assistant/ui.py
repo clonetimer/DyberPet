@@ -129,6 +129,7 @@ class PetAssistantDialog(QDialog):
         self._pending_file_context = None
         self._screen_capture_dialog = None
         self._screen_result_dialog = None
+        self._desktop_text_dialog = None
         try:
             action_audit_path = (
                 Path(store_path).parent / "assistant-actions.sqlite3"
@@ -481,6 +482,17 @@ class PetAssistantDialog(QDialog):
                        self.save_reply_button, self.attach_file_button):
             file_row.addWidget(widget)
         body.addLayout(file_row)
+        desktop_row = QHBoxLayout()
+        self.launch_app_button = QPushButton("启动应用")
+        self.launch_app_button.clicked.connect(self.launch_application)
+        self.open_workspace_button = QPushButton("打开工作区")
+        self.open_workspace_button.clicked.connect(self.open_workspace_folder)
+        self.view_text_button = QPushButton("只读查看文件")
+        self.view_text_button.clicked.connect(self.view_workspace_text)
+        for button in (self.launch_app_button,self.open_workspace_button,self.view_text_button):
+            button.setAutoDefault(False)
+            desktop_row.addWidget(button)
+        body.addLayout(desktop_row)
         self.screen_analysis_button = QPushButton("单次屏幕分析（先预览、再确认发送）")
         self.screen_analysis_button.setAutoDefault(False)
         self.screen_analysis_button.clicked.connect(self.show_screen_analysis)
@@ -2046,6 +2058,8 @@ class PetAssistantDialog(QDialog):
 
     def _invalidate_assistant_scope(self, reason, *, stop_reason="scope_changed"):
         self._discard_screen_context()
+        if self._desktop_text_dialog is not None:
+            self._desktop_text_dialog.reject()
         self._auto_read_timer.stop()
         self.voice_conversation.stop(reason, stop_reason=stop_reason, cancel_job=False)
         if self._audio_options_stop is not None:
@@ -2452,32 +2466,132 @@ class PetAssistantDialog(QDialog):
             self.status.setText("AI 回复已保存为便签：" + result["result"]["path"])
             self._notice("已保存便签：" + result["result"]["name"])
 
+    def _desktop_action_ready(self):
+        if self._job is not None or self.voice_conversation.active or self._task_session is not None or self._closing_after_worker:
+            self.status.setText("请先结束当前助手任务，再执行桌面操作。")
+            return False
+        return True
+
+    def launch_application(self):
+        from .desktop_actions import available_apps
+        if not self._desktop_action_ready():
+            return
+        generation = self._session_generation
+        apps = available_apps()
+        if not apps:
+            self.status.setText("未找到受支持的系统计算器或文本编辑器。")
+            return
+        labels = {entry["label"]:key for key,entry in apps.items()}
+        selected,ok = QInputDialog.getItem(self,"启动应用","选择本机白名单应用：",
+                                           list(labels),0,False)
+        if not ok or selected not in labels or generation != self._session_generation:
+            return
+        result = self._execute_user_approved_action(
+            "launch_application",{"app_id":labels[selected]},title="确认启动本机应用")
+        if result is not None:
+            self._desktop_launch_status(result)
+
+    def open_workspace_folder(self):
+        if not self._desktop_action_ready():
+            return
+        result = self._execute_user_approved_action(
+            "open_workspace",{},title="确认打开已授权工作区")
+        if result is not None:
+            self._desktop_launch_status(result)
+
+    def _desktop_launch_status(self,result):
+        text = "已提交系统应用启动请求；实际窗口是否打开请在桌面确认。"
+        if result.get("audit_warning"):
+            text += " 操作记录写入失败，请勿重复提交。"
+        self.status.setText(text)
+
+    def view_workspace_text(self):
+        if not self._desktop_action_ready():
+            return
+        generation = self._session_generation
+        entries = self.workspace.list_files()
+        if not entries:
+            self.status.setText("当前工作区没有可查看的文本文件。")
+            return
+        name,ok = QInputDialog.getItem(self,"只读查看文件","选择工作区文本：",entries,0,False)
+        if not ok or name not in entries or generation != self._session_generation:
+            return
+        result = self._execute_user_approved_action("view_text",{"name":name},
+                                                   title="确认本地只读查看")
+        if result is None:
+            return
+        data = result["result"]
+        dialog = QDialog(self)
+        dialog.setWindowTitle("只读查看 · " + data["name"])
+        dialog.resize(580,420)
+        layout = QVBoxLayout(dialog)
+        label = QLabel("仅本地查看，不发送 AI；关闭窗口后清除内容。")
+        layout.addWidget(label)
+        view = QPlainTextEdit()
+        view.setReadOnly(True)
+        view.setPlainText(data["content"])
+        layout.addWidget(view,1)
+        button = QPushButton("关闭")
+        button.clicked.connect(dialog.reject)
+        layout.addWidget(button)
+        self._desktop_text_dialog = dialog
+        try:
+            dialog.exec()
+        finally:
+            self._desktop_text_dialog = None
+            view.clear()
+            dialog.deleteLater()
+        self.status.setText("只读查看已结束；未发送给模型。")
+
+    def _confirm_desktop_action(self, title, preview, seconds):
+        # Explicit plain-text preview: file/path text cannot masquerade as
+        # markup or an alternative approval button.
+        box = QMessageBox(self)
+        box.setWindowTitle(title)
+        box.setTextFormat(Qt.TextFormat.PlainText)
+        box.setText(preview + "\n\n仅本次授权；{} 秒内有效。".format(seconds))
+        box.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+        box.setDefaultButton(QMessageBox.StandardButton.No)
+        try:
+            return box.exec() == QMessageBox.StandardButton.Yes
+        finally:
+            box.deleteLater()
+
     def _execute_user_approved_action(self, action, arguments, *, title):
         if self._action_runtime is None:
             self._job_error("安全操作中心不可用：" + self._action_runtime_error)
             return None
+        desktop = action in ActionRuntime.DESKTOP_ACTIONS
+        if desktop and not self._desktop_action_ready():
+            return None
         try:
             plan = self._action_runtime.prepare(action, arguments)
-        except (ActionDenied, WorkspaceError, OSError, ValueError) as exc:
+        except (ActionDenied, WorkspaceError, OSError, ValueError, sqlite3.Error) as exc:
             self._job_error(str(exc))
             return None
         generation = self._session_generation
-        answer = QMessageBox.question(
-            self, title,
-            plan["preview"] + "\n\n此操作需要本次明确授权；授权 60 秒内有效且只能使用一次。",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No)
-        if generation != self._session_generation or self._closing_after_worker:
-            self.status.setText("角色、目录或会话已改变，旧操作授权已失效。")
+        if desktop:
+            confirmed = self._confirm_desktop_action(title,plan["preview"],plan["expires_in_seconds"])
+        else:
+            answer = QMessageBox.question(
+                self, title,
+                plan["preview"] + "\n\n此操作需要本次明确授权；授权 60 秒内有效且只能使用一次。",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No)
+            confirmed = answer == QMessageBox.StandardButton.Yes
+        if (generation != self._session_generation or self._closing_after_worker
+                or (desktop and not self._desktop_action_ready())):
+            self._action_runtime.invalidate_pending(plan["request_id"])
+            self.status.setText("角色、目录、会话或任务状态已改变，旧操作授权已失效。")
             return None
         try:
-            if answer != QMessageBox.StandardButton.Yes:
+            if not confirmed:
                 self._action_runtime.approve(plan["request_id"], False)
                 self.status.setText("已取消操作，未修改文件。")
                 return None
             self._action_runtime.approve(plan["request_id"], True)
             return self._action_runtime.execute(plan["request_id"])
-        except (ActionDenied, WorkspaceError, OSError, ValueError) as exc:
+        except (ActionDenied, WorkspaceError, OSError, ValueError, sqlite3.Error) as exc:
             self._job_error("安全操作未完成：" + str(exc))
             return None
 
