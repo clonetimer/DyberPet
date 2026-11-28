@@ -13,7 +13,7 @@ from .growth import GrowthError
 from .companion_assets import CompanionError,load_idle,installed_roles
 from .autonomy_state import MoodError
 from .social_state import (SocialError,KINDS,AUTO_WAIT,EVENT_SECONDS,plan,next_auto,
-                           complete,relationship,relationship_label,scene_positions)
+                           complete,relationship,relationship_label,scene_positions,scene_transition)
 
 W,H = 720,420
 GRID = QRectF(36,132,648,180)
@@ -200,14 +200,14 @@ class RoomCanvas(QWidget):
             slots=scene_positions(roles,self.room)
             event=self.social_event
             progress=0.
+            opacity=1.
             if event is not None:
                 elapsed=max(0.,now-self.social_started)
-                # Smooth local scene transition and return. No manufactured
-                # walking animation: use the character's real idle frames.
-                progress=max(0.,min(1.,elapsed/1.2,(EVENT_SECONDS-elapsed)/1.2))
-                progress=progress*progress*(3-2*progress)
-                goals=scene_positions(roles,self.room,event)
-                slots={r:x+(goals[r]-x)*progress for r,x in slots.items()}
+                # Cross-order scene changes fade/reposition rather than
+                # interpolating two overlapping sprites through each other.
+                slots,opacity,progress=scene_transition(roles,self.room,event,elapsed)
+            p.save()
+            p.setOpacity(opacity)
             for i,art in enumerate(self.arts):
                 resting=(event is not None and event.kind=="rest" and art.role in event.roles
                          and progress>.95)
@@ -228,7 +228,8 @@ class RoomCanvas(QWidget):
                 p.setFont(QFont("",9))
                 p.setPen(_color(THEMES[self.room["theme"]][4]))
                 p.drawText(QRectF(cx-85,399,170,18),Qt.AlignmentFlag.AlignCenter,art.role[:25])
-            if event is not None and set(event.roles).issubset(slots):
+            p.restore()
+            if event is not None and set(event.roles).issubset(slots) and progress>.55:
                 center=sum(slots[r] for r in event.roles)/2
                 self._rect(p,center-78,300,156,28,"#f9f0df",8,"#9d866c")
                 p.setPen(_color("#54473f"))

@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from DyberPet.assistant.social_state import (
     KEY,SocialError,Interaction,read_social,relationship,plan,next_auto,complete,
-    scene_positions,relationship_label)
+    scene_positions,scene_transition,relationship_label)
 from DyberPet.assistant.room_state import default_room
 from DyberPet.assistant.growth import Completion,record_completion,atomic_save_task_data
 from DyberPet.assistant.exploration import depart,claim
@@ -91,6 +91,23 @@ class SocialTests(unittest.TestCase):
         complete(self.store,self.room,event,self.roles,self.now+907)
         without={k:v for k,v in self.data.items() if k!=KEY}
         self.assertEqual(json.dumps(without,sort_keys=True),before)
+
+    def test_three_role_scene_transitions_do_not_cross_or_overlap(self):
+        # Check each pair, furniture column and scene phase. Native role
+        # sprite widths are capped at 106 logical pixels in RoomCanvas.
+        from itertools import combinations
+        for pair in combinations(self.roles,2):
+            event=Interaction(tuple(sorted(pair)),"rest")
+            for col in range(6):
+                self.room["furniture"]={"sofa":[col,0]}
+                for step in range(61):
+                    positions,opacity,progress=scene_transition(
+                        self.roles,self.room,event,step/10)
+                    xs=sorted(positions.values())
+                    self.assertTrue(0<=opacity<=1)
+                    self.assertTrue(0<=progress<=1)
+                    self.assertTrue(all(50<=x<=670 for x in xs))
+                    self.assertTrue(all(b-a>=106 for a,b in zip(xs,xs[1:])))
 
     def test_atomic_failure_corruption_and_bounded_scene(self):
         event=plan(self.data,self.room,(self.a,self.b),self.roles,self.now,"rest")

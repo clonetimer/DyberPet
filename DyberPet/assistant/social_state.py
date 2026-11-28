@@ -241,3 +241,20 @@ def scene_positions(roles,room,event=None):
             choices=[x for x in (64.,656.) if min(abs(x-left),abs(x-right))>=116]
             result[role]=min(choices,key=lambda x:abs(x-baseline[role])) if choices else baseline[role]
     return result
+
+
+def scene_transition(roles,room,event,elapsed):
+    """Smooth same-order slot motion; fade/reposition for changing order.
+
+    Never interpolate two sprites through each other. The scene is a
+    presentation transition, not an animation or navigation solver.
+    """
+    initial=scene_positions(roles,room)
+    target=scene_positions(roles,room,event)
+    t=max(0.,min(1.,elapsed/1.2,(EVENT_SECONDS-elapsed)/1.2))
+    if sorted(initial,key=initial.get)!=sorted(target,key=target.get):
+        if t<.5:
+            return initial,1.-2*t,t
+        return target,2*t-1.,t
+    eased=t*t*(3-2*t)
+    return {r:x+(target[r]-x)*eased for r,x in initial.items()},1.,t

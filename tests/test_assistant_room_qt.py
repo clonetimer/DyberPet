@@ -205,6 +205,33 @@ class RoomQtTests(unittest.TestCase):
         reopened.save_button.click()
         self.assertTrue(reopened.saved)
 
+    def test_render_real_bundled_role_social_event_evidence(self):
+        from time import monotonic
+        from DyberPet.assistant.room_ui import RoomDialog
+        root=Path(__file__).resolve().parents[1]/"res"/"role"
+        dialog=RoomDialog(lambda:self.store,root,["Kitty","ChrisKitty"])
+        self.addCleanup(self.dispose,dialog)
+        dialog.show()
+        QTest.qWait(60)
+        dialog.preview_button.setChecked(True)
+        dialog.activity.setCurrentIndex(dialog.activity.findData("rest"))
+        dialog.interact_button.click()
+        self.assertIsNotNone(dialog.canvas.social_event)
+        self.assertEqual(dialog.canvas.social_event.kind,"rest")
+        # Render the middle of the genuine scene, without recording a
+        # synthetic completion or modifying real user saves.
+        dialog.canvas.social_started=monotonic()-2.5
+        dialog.canvas.repaint()
+        pixmap=dialog.grab()
+        self.assertFalse(pixmap.isNull())
+        target=os.environ.get("DYBERPET_SOCIAL_EVIDENCE")
+        if target:
+            path=Path(target)
+            path.parent.mkdir(parents=True,exist_ok=True)
+            self.assertTrue(pixmap.save(str(path),"PNG"))
+        dialog.reject()
+        self.assertNotIn("r1_social",self.data)
+
     def test_render_bundled_native_roles_room_evidence(self):
         from DyberPet.assistant.room_ui import RoomDialog
         root=Path(__file__).resolve().parents[1]/"res"/"role"
