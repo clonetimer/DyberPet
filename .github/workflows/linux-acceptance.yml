@@ -56,6 +56,9 @@ on:
       - "DyberPet/assistant/growth_ui.py"
       - "DyberPet/assistant/exploration.py"
       - "DyberPet/assistant/model_routing.py"
+      - "DyberPet/assistant/screen_*.py"
+      - "DyberPet/assistant/persona.py"
+      - "tests/test_assistant_screen*.py"
       - "DyberPet/assistant/preferences.py"
       - "DyberPet/assistant/ui.py"
       - "tests/test_assistant_model_routing.py"
@@ -290,6 +293,12 @@ jobs:
           python -m unittest discover -s tests -p "test_assistant_model_routing.py" -v
           xvfb-run -a -s "-screen 0 1280x800x24" env QT_QPA_PLATFORM=xcb \
             python -m unittest discover -s tests -p "test_assistant_setup_qt.py" -v
+      - name: Verify user-approved screenshot protocol and actual X11 capture
+        shell: bash
+        run: |
+          python -m unittest discover -s tests -p "test_assistant_screen.py" -v
+          xvfb-run -a -s "-screen 0 1280x800x24" env QT_QPA_PLATFORM=xcb \
+            python -m unittest discover -s tests -p "test_assistant_screen_qt.py" -v
       - name: Start actual character management GUI under X11
         shell: bash
         run: |

@@ -18,6 +18,7 @@ _PROBE_CHAR_LIMIT = 4000
 _REPORT_BYTE_LIMIT = 64 * 1024
 _KIND_LABELS = {
     "chat": "普通聊天", "model_probe": "模型试聊", "plan": "任务规划",
+    "screen_analysis": "单次屏幕分析",
     "listen": "连续监听", "speech": "朗读", "models": "检查可用模型",
     "voice_check": "检查语音配置", "voice_options": "读取设备与音色", "other": "其他操作",
 }

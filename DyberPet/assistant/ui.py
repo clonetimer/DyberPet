@@ -127,6 +127,8 @@ class PetAssistantDialog(QDialog):
         self.workspace = PetWorkspace(self._default_workspace)
         self._action_runtime_error = ""
         self._pending_file_context = None
+        self._screen_capture_dialog = None
+        self._screen_result_dialog = None
         try:
             action_audit_path = (
                 Path(store_path).parent / "assistant-actions.sqlite3"
@@ -479,6 +481,10 @@ class PetAssistantDialog(QDialog):
                        self.save_reply_button, self.attach_file_button):
             file_row.addWidget(widget)
         body.addLayout(file_row)
+        self.screen_analysis_button = QPushButton("单次屏幕分析（先预览、再确认发送）")
+        self.screen_analysis_button.setAutoDefault(False)
+        self.screen_analysis_button.clicked.connect(self.show_screen_analysis)
+        body.addWidget(self.screen_analysis_button)
         self.status = QLabel("麦克风默认关闭；所有文件动作均须用户亲自选择。")
         self.status.setTextFormat(Qt.TextFormat.PlainText)
         self.status.setWordWrap(True)
@@ -947,6 +953,115 @@ class PetAssistantDialog(QDialog):
         if saved in PERSONAS:
             self.persona.setCurrentIndex(self.persona.findData(saved))
 
+    def _screen_scope(self):
+        route = self._current_model_route()
+        return (self.character_name,self._session_generation,route["llm_url"],route["llm_model"])
+
+    def show_screen_analysis(self):
+        from .screen_ui import ScreenCaptureDialog
+        if self._job is not None or self.voice_conversation.active:
+            self.status.setText("请先结束当前任务，再进行单次屏幕分析。")
+            return
+        if not self._chat_configuration_ready():
+            return
+        if self._screen_capture_dialog is not None:
+            return
+        scope = self._screen_scope()
+        preview = ScreenCaptureDialog(scope,self)
+        self._screen_capture_dialog = preview
+        try:
+            accepted = preview.exec()
+            approval = preview.take_approval()
+        finally:
+            self._screen_capture_dialog = None
+            preview.deleteLater()
+        if accepted and approval is not None:
+            self._start_screen_analysis(approval)
+
+    def _start_screen_analysis(self, approval):
+        from .screen_context import ScreenApproval
+        from .screen_ui import ScreenResultDialog
+        if (self._job is not None or self.voice_conversation.active
+                or self._closing_after_worker or not isinstance(approval,ScreenApproval)):
+            return False
+        try:
+            approval.check(self._screen_scope())
+        except ValueError as exc:
+            self.status.setText(str(exc))
+            return False
+        if not self._chat_configuration_ready():
+            return False
+        self._dismiss_screen_result()
+        result = ScreenResultDialog(self.character_name,self)
+        self._screen_result_dialog = result
+        result.stop_requested.connect(self.stop_generation)
+        result.finished.connect(self._screen_result_closed)
+        result.show()
+        self._request_token = CancellationToken()
+        self._begin_activity("screen_analysis")
+        self.stop_generation_button.setEnabled(True)
+        self.status.setText("正在进行单次屏幕分析；不会附带聊天历史或文件。")
+        # This operation deliberately bypasses _send_chat/_message_reply:
+        # no history, memory, PPL, TTS, bubble, action dispatch or file grants.
+        started = self._submit(stream_local_chat,self._screen_reply,approval.question,
+                               stream=True,on_progress=self._screen_delta,
+                               persona_key=self.persona.currentData(),
+                               base_url=approval.scope[2],model=approval.scope[3],
+                               screen_png=approval.png,cancel_token=self._request_token)
+        if not started:
+            self._dismiss_screen_result()
+            self._request_token = None
+            self._activity_timer.stop()
+            return False
+        return True
+
+    def _screen_delta(self, piece):
+        result = self._screen_result_dialog
+        if result is None:
+            return
+        result.result.insertPlainText(piece)
+        self._trial_recorder.text(self._trial_run_id,len(piece))
+        if self._activity_first_text is None and piece:
+            self._activity_first_text = monotonic()
+        self._activity_chars += len(piece)
+        self._activity_phase = "正在分析截图"
+        self._refresh_activity()
+
+    def _screen_reply(self, answer):
+        result = self._screen_result_dialog
+        if result is not None:
+            result.result.setPlainText(answer)
+            result.status.setText("分析完成 · 未写入聊天历史或记忆；关闭即清除。")
+            result.stop.setEnabled(False)
+        self._trial_recorder.observe(self._trial_run_id,result_chars=len(answer))
+        self.status.setText("单次屏幕分析完成；结果仅显示于临时窗口。")
+
+    def _screen_result_closed(self, *_args):
+        result = self.sender()
+        if result is not self._screen_result_dialog:
+            return
+        self._screen_result_dialog = None
+        if self._job is not None and self._activity_kind == "screen_analysis":
+            self.stop_generation(reason="window_closed")
+        result.deleteLater()
+
+    def _dismiss_screen_result(self):
+        result = self._screen_result_dialog
+        self._screen_result_dialog = None
+        if result is not None:
+            result.reject()
+            result.deleteLater()
+
+    def _discard_screen_context(self):
+        if self._screen_capture_dialog is not None:
+            self._screen_capture_dialog.reject()
+        self._dismiss_screen_result()
+
+    def _screen_route_changed(self):
+        if self._job is not None and self._activity_kind == "screen_analysis":
+            self.stop_generation(reason="configuration_changed")
+        self._discard_screen_context()
+
     def _current_model_route(self):
         return {"llm_url": self.llm_endpoint.text().strip(),
                 "llm_model": self.llm_model.text().strip()}
@@ -1191,13 +1306,14 @@ class PetAssistantDialog(QDialog):
             "models": "正在检查模型连接", "voice_check": "正在检查语音条件",
             "voice_options": "正在读取设备与音色",
             "audio_probe": "正在测试麦克风输入",
+            "screen_analysis": "正在分析截图",
             "other": "正在执行本地任务",
         }[kind]
         self.stop_generation_button.setText({
             "models": "停止检查", "model_probe": "停止试聊",
         }.get(kind, "停止生成"))
         self._activity_timer.start()
-        if kind in ("chat", "plan", "model_probe"):
+        if kind in ("chat", "plan", "model_probe", "screen_analysis"):
             self._set_interaction_phase("thinking")
         self._refresh_activity()
 
@@ -1225,7 +1341,7 @@ class PetAssistantDialog(QDialog):
             return
         end = monotonic() if self._activity_ended is None else self._activity_ended
         parts = ["耗时 {:.1f} 秒".format(max(0.0, end - self._activity_started))]
-        if self._activity_kind in ("chat", "model_probe"):
+        if self._activity_kind in ("chat", "model_probe", "screen_analysis"):
             if self._activity_first_text is not None:
                 parts.append("首段 {:.1f} 秒".format(
                     max(0.0, self._activity_first_text - self._activity_started)))
@@ -1250,6 +1366,7 @@ class PetAssistantDialog(QDialog):
                 "models": "连接检查已完成", "voice_check": "语音条件已检查",
                 "voice_options": "设备与音色读取已完成",
                 "audio_probe": "麦克风测试已完成",
+                "screen_analysis": "截图分析已完成",
                 "other": "本地任务已完成",
             }.get(self._activity_kind, "就绪")
         self._activity_timer.stop()
@@ -1300,6 +1417,7 @@ class PetAssistantDialog(QDialog):
         self.speak_button.setEnabled(False)
         self.detect_button.setEnabled(False)
         self.voice_check_button.setEnabled(False)
+        self.screen_analysis_button.setEnabled(False)
         job = _AssistantJob(task, *args, stream=stream, **kwargs)
         self._job = job
         self._job_generation = self._session_generation
@@ -1364,6 +1482,9 @@ class PetAssistantDialog(QDialog):
                 self.audio_settings.status_label.setText("设备与音色读取未完成：" + detail)
             elif self._activity_kind == "audio_probe":
                 self.audio_settings.status_label.setText("麦克风测试未完成：" + detail)
+            elif self._activity_kind == "screen_analysis" and self._screen_result_dialog is not None:
+                self._screen_result_dialog.status.setText(
+                    "分析失败；请确认所选模型支持图像输入。" + detail)
             elif self._activity_kind == "chat" and not self.message.text().strip():
                 self.message.setText(self._request_text)
         self._scoped_job_error(detail, self._job_generation)
@@ -1376,6 +1497,10 @@ class PetAssistantDialog(QDialog):
         outcome = ("cancelled" if self._job_cancel_requested else
                    self._activity_outcome or "interrupted")
         self._trial_recorder.finish(self._trial_run_id, outcome)
+        if self._activity_kind == "screen_analysis" and self._screen_result_dialog is not None:
+            self._screen_result_dialog.stop.setEnabled(False)
+            if outcome == "cancelled":
+                self._screen_result_dialog.status.setText("分析已停止；以上为未完成结果。")
         self._trial_run_id = None
         self._finish_speech_visuals()
         self._finish_activity()
@@ -1405,7 +1530,7 @@ class PetAssistantDialog(QDialog):
         self.stop_speak_button.setEnabled(False)
         for button in (self.send_button, self.plan_button, self.listen_button,
                        self.ppl_button, self.speak_button, self.detect_button,
-                       self.voice_check_button):
+                       self.voice_check_button,self.screen_analysis_button):
             button.setEnabled(True)
         if job is not None:
             job.deleteLater()
@@ -1649,6 +1774,7 @@ class PetAssistantDialog(QDialog):
             self.model_selector.blockSignals(selector_blocked)
 
     def _model_choice_changed(self, _text=None):
+        self._screen_route_changed()
         self._trial_configuration_changed()
         if self._model_catalog_endpoint != self.llm_endpoint.text().strip():
             return
@@ -1662,6 +1788,7 @@ class PetAssistantDialog(QDialog):
         self.model_status.setText("服务可连接。" + note + "尚未验证生成，列表不代表已加载。")
 
     def _model_endpoint_changed(self, _text):
+        self._screen_route_changed()
         self._update_model_route_label()
         self._trial_configuration_changed()
         self._model_check_revision += 1
@@ -1913,6 +2040,7 @@ class PetAssistantDialog(QDialog):
             session.cancel()
 
     def _invalidate_assistant_scope(self, reason, *, stop_reason="scope_changed"):
+        self._discard_screen_context()
         self._auto_read_timer.stop()
         self.voice_conversation.stop(reason, stop_reason=stop_reason, cancel_job=False)
         if self._audio_options_stop is not None:
