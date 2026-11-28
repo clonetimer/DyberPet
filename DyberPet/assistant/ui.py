@@ -482,7 +482,7 @@ class PetAssistantDialog(QDialog):
         header.addWidget(self._compact_title, 1)
         self._compact_full_button = QPushButton("完整助手")
         self._compact_full_button.setAutoDefault(False)
-        self._compact_full_button.clicked.connect(lambda: self.set_compact_mode(False))
+        self._compact_full_button.clicked.connect(self._show_full_layout)
         header.addWidget(self._compact_full_button)
         compact_layout.addLayout(header)
         self._compact_activity = QHBoxLayout()
@@ -505,6 +505,9 @@ class PetAssistantDialog(QDialog):
         ]
         outer.addWidget(self._compact_host, 1)
         self._compact_host.hide()
+
+    def _show_full_layout(self):
+        self.set_compact_mode(False)
 
     @property
     def compact_mode(self):

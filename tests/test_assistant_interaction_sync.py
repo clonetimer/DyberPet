@@ -365,6 +365,10 @@ class ActualPetInteractionTests(unittest.TestCase):
                     setattr(self, name, _Signal())
                 self.motion_enabled = types.SimpleNamespace(isChecked=lambda: True)
                 self.bubble_enabled = types.SimpleNamespace(isChecked=lambda: True)
+                self.compact_mode = False
+
+            def set_compact_mode(self, compact):
+                self.compact_mode = compact
 
             def show(self):
                 pass
@@ -376,6 +380,10 @@ class ActualPetInteractionTests(unittest.TestCase):
         n.pet._pet_assistant = None
         n.pet._sync_assistant_actions = lambda: None
         n.pet._set_character_motion_enabled = lambda _enabled: None
+        n.pet._position_compact_assistant = lambda: None
+        native_open = _method("DyberPet.py", "PetWidget", "_open_pet_assistant",
+                              {"basedir": "/native-test"})
+        n.pet._open_pet_assistant = types.MethodType(native_open, n.pet)
         show = _method("DyberPet.py", "PetWidget", "_show_pet_assistant",
                        {"basedir": "/native-test"})
         with patch.dict(sys.modules, {"DyberPet.assistant.ui": ui}):
