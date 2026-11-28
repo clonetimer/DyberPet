@@ -457,6 +457,7 @@ class PetWidget(QWidget):
             self._companion_data, self._companion_view)
         self._companion_group.promote_requested.connect(self._promote_companion)
         self._companion_group.warning.connect(self._companion_warning)
+        self._room_dialog = None
 
         # 鼠标拖拽初始属性
         self.is_follow_mouse = False
@@ -1313,6 +1314,7 @@ class PetWidget(QWidget):
         self._sync_mood_menu()
         self.group_menu = RoundMenu(self.tr("多角色陪伴"),self.StatMenu)
         self.group_menu.addActions([
+            Action(QIcon(),self.tr("我的房间…"),triggered=self._show_companion_room),
             Action(QIcon(),self.tr("添加陪伴角色…"),triggered=self._add_companion_role),
             Action(QIcon(),self.tr("选择主角色…"),triggered=self._choose_primary_companion),
             Action(QIcon(),self.tr("移出陪伴角色…"),triggered=self._remove_companion_role),
@@ -1445,6 +1447,30 @@ class PetWidget(QWidget):
             self.register_bubbleText({"message": text, "timeout": 5})
         if self._local_mood.last_error:
             self._sync_mood_menu(plan)
+
+    def _close_companion_room(self):
+        dialog = getattr(self,"_room_dialog",None)
+        if dialog is not None:
+            dialog.reject()
+
+    def _show_companion_room(self):
+        from DyberPet.assistant.room_ui import RoomDialog
+        if self._doro_live2d_active:
+            self._companion_warning("独立 Live2D 暂不支持原生逐帧房间。")
+            return
+        if self._room_dialog is not None:
+            self._room_dialog.raise_()
+            return
+        members = (self.curr_pet_name,*self._companion_group.windows)
+        art = tuple(window.art for window in self._companion_group.windows.values())
+        dialog = RoomDialog(lambda:settings.task_data,Path(basedir)/"res"/"role",
+                            members,art,self)
+        self._room_dialog = dialog
+        try:
+            dialog.exec()
+        finally:
+            self._room_dialog = None
+            dialog.deleteLater()
 
     def _companion_names(self):
         return tuple(self.pets)
@@ -1725,6 +1751,7 @@ class PetWidget(QWidget):
     '''
     
     def refresh_pet(self):
+        self._close_companion_room()
         self._load_wardrobe_selection()
         self._load_wardrobe_renderer()
         # stop animation thread and start again
@@ -1783,6 +1810,7 @@ class PetWidget(QWidget):
         if self.curr_pet_name == pet_name:
             return
         old_role = self.curr_pet_name
+        self._close_companion_room()
         
         # close all accessory widgets (subpet, accessory animation, etc.)
         self.close_all_accs.emit()
@@ -2368,6 +2396,7 @@ class PetWidget(QWidget):
         :return:
         """
         self._autonomy_timer.stop()
+        self._close_companion_room()
         self._companion_group.clear()
         settings.pet_data.save_data()
         settings.pet_data.frozen()
