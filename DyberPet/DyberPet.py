@@ -1351,6 +1351,7 @@ class PetWidget(QWidget):
 
     def _toggle_proactive_companion(self):
         self._local_mood.toggle_proactive(self.curr_pet_name)
+        self._local_mood.observe(self.curr_pet_name, False)
         self._refresh_autonomy()
 
     def _refresh_autonomy(self):

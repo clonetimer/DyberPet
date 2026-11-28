@@ -69,8 +69,8 @@ def read_state(task_data):
 
 
 def warmth_at(profile, now):
-    # Clock rollback never adds warmth. Offline passage only returns the
-    # virtual state to its neutral baseline, never below it.
+    # Clock rollback cannot raise warmth above the last saved score.
+    # Offline passage returns the virtual state to its neutral baseline.
     elapsed = max(0, now - profile["updated_at"])
     return max(BASE_WARMTH, profile["warmth"] - elapsed // DECAY_SECONDS)
 
@@ -101,6 +101,7 @@ class PersistentMood(LocalMood):
         self.invalid = False
         self._idle_role = None
         self._idle_since = None
+        self._idle_eligible = False
 
     def _now(self):
         now = int(self.wall_clock())
@@ -161,6 +162,7 @@ class PersistentMood(LocalMood):
         self.positive_until.clear()
         self._idle_role = None
         self._idle_since = None
+        self._idle_eligible = False
 
     def positive(self, role, kind="pat"):
         if not self.enabled or not _role(role) or kind not in EVENT_GAIN:
@@ -186,9 +188,11 @@ class PersistentMood(LocalMood):
     def observe(self, role, eligible):
         """Observe only this pet's explicit availability, never OS idle time."""
         now = self.clock()
-        if not eligible or self._idle_role != role or self._idle_since is None:
+        if (not eligible or not self._idle_eligible or self._idle_role != role
+                or self._idle_since is None):
             self._idle_role = role
             self._idle_since = now
+        self._idle_eligible = bool(eligible)
         return max(0., now - self._idle_since)
 
     def reserve_prompt(self, role, *, eligible, ready_id=None, idle_allowed=False):

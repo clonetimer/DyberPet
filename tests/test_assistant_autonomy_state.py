@@ -90,8 +90,20 @@ class PersistentMoodTests(unittest.TestCase):
         self.advance(300)
         self.assertIsNone(self.mood.reserve_prompt("A", eligible=True, idle_allowed=True))
         self.advance(301)
+        self.assertIsNone(self.mood.reserve_prompt("A", eligible=True, idle_allowed=True))
+        self.advance(299)
         self.assertIsNotNone(self.mood.reserve_prompt("A", eligible=True, idle_allowed=True))
         self.assertIsNone(self.mood.reserve_prompt("A", eligible=True, idle_allowed=True))
+
+    def test_return_from_busy_starts_a_fresh_local_waiting_interval(self):
+        self.mood.toggle_proactive("A")
+        self.assertIsNone(self.mood.reserve_prompt("A", eligible=False, idle_allowed=True))
+        self.advance(3600)
+        self.assertIsNone(self.mood.reserve_prompt("A", eligible=True, idle_allowed=True))
+        self.advance(599)
+        self.assertIsNone(self.mood.reserve_prompt("A", eligible=True, idle_allowed=True))
+        self.advance(1)
+        self.assertIsNotNone(self.mood.reserve_prompt("A", eligible=True, idle_allowed=True))
 
     def test_trip_dedup_and_global_cooldown_survive_switch_and_restart(self):
         trip = "a" * 32
