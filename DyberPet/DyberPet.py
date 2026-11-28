@@ -31,9 +31,11 @@ from DyberPet.assistant.speech_sync import available_talk_action
 from DyberPet.assistant.interaction_sync import available_interaction_action
 from DyberPet.assistant.preferences import load as load_assistant_preferences
 from DyberPet.assistant.desktop_presence import (
-    DesktopPresence, FixedPerch, bottom_right_position, compact_chat_position,
-    set_flag_preserving_window,
+    DesktopPresence, FixedPerch, FullscreenAvoidance, bottom_right_position,
+    compact_chat_position, set_flag_preserving_window,
 )
+
+from DyberPet.assistant.presentation_policy import windows_fullscreen_on_monitor
 
 # initialize settings
 import DyberPet.settings as settings
@@ -360,6 +362,7 @@ class PetWidget(QWidget):
     setup_notification = Signal(str, str, name='setup_notification')
     setup_bubbleText = Signal(dict, int, int, name="setup_bubbleText")
     close_bubble = Signal(str, name="close_bubble")
+    desktop_presentation_changed = Signal(bool, bool, name="desktop_presentation_changed")
     addItem_toInven = Signal(int, list, name='addItem_toInven')
     fvlvl_changed_main_note = Signal(int, name='fvlvl_changed_main_note')
     fvlvl_changed_main_inve = Signal(int, name='fvlvl_changed_main_inve')
@@ -422,6 +425,14 @@ class PetWidget(QWidget):
         self._perch_action = None
         self._perch_screen_name = None
         self._perch = FixedPerch(self, self._perch_work_area)
+        self._minimal_desktop = False
+        self._quiet_desktop = False
+        self._minimal_action = None
+        self._quiet_action = None
+        self._fullscreen_action = None
+        self._fullscreen = FullscreenAvoidance(
+            self, self._detect_fullscreen, self._native_sprite_eligible)
+        self._fullscreen.changed.connect(self._emit_presentation)
 
         # 鼠标拖拽初始属性
         self.is_follow_mouse = False
@@ -712,8 +723,12 @@ class PetWidget(QWidget):
                 self.tr("鼠标穿透需要 Windows/X11 和可用的系统托盘，以便恢复互动。"))
 
     def _presence_tray_activated(self, reason):
-        if reason == QSystemTrayIcon.DoubleClick and self._desktop_presence.enabled:
-            self._desktop_presence.set_click_through(False)
+        if reason == QSystemTrayIcon.DoubleClick:
+            if self._desktop_presence.enabled:
+                self._desktop_presence.set_click_through(False)
+            if self._fullscreen.hidden_by_us:
+                self._fullscreen.set_enabled(False)
+                self._sync_presentation_actions()
 
     def _return_to_desktop_corner(self):
         """One-shot recall, or re-pin the current fixed perch."""
@@ -774,11 +789,61 @@ class PetWidget(QWidget):
             settings.prefall = 0
             settings.dragspeedx = settings.dragspeedy = 0
         self._perch.set_enabled(enabled)
-        self._perch_base.setVisible(enabled)
+        self._perch_base.setVisible(enabled and not self._minimal_desktop)
         self.reset_size()
         self._configure_character_motion()
         self._perch.pin()
         self._sync_perch_action()
+
+    def _native_sprite_eligible(self):
+        return not self._doro_live2d_active
+
+    def _detect_fullscreen(self):
+        assistant = getattr(self, "_pet_assistant", None)
+        # Do not hide a parent while a user is interacting with its assistant.
+        if assistant is not None and assistant.isVisible():
+            return False
+        return (self._presence_tray_available()
+                and not self.is_follow_mouse and not settings.draging
+                and windows_fullscreen_on_monitor(int(self.winId())))
+
+    def _emit_presentation(self, *_args):
+        self.desktop_presentation_changed.emit(
+            self._quiet_desktop, self._fullscreen.hidden_by_us)
+
+    def _sync_presentation_actions(self):
+        for action, enabled, on, off in (
+                (self._minimal_action, self._minimal_desktop,
+                 "开启极简桌面", "退出极简桌面"),
+                (self._quiet_action, self._quiet_desktop,
+                 "开启安静陪伴", "退出安静陪伴"),
+                (self._fullscreen_action, self._fullscreen.enabled,
+                 "开启全屏避让（Windows）", "关闭全屏避让")):
+            if action is not None:
+                action.setText(self.tr(off if enabled else on))
+
+    def _toggle_minimal_desktop(self):
+        if self.is_follow_mouse or settings.draging:
+            return
+        self._minimal_desktop = not self._minimal_desktop
+        self.status_frame.setVisible(not self._minimal_desktop)
+        self._perch_base.setVisible(self._perch.enabled and not self._minimal_desktop)
+        self.reset_size()
+        self._sync_presentation_actions()
+
+    def _toggle_quiet_desktop(self):
+        self._quiet_desktop = not self._quiet_desktop
+        self._emit_presentation()
+        self._sync_presentation_actions()
+
+    def _toggle_fullscreen_avoidance(self):
+        enabled = not self._fullscreen.enabled
+        if enabled and (platform != "win32" or not self._presence_tray_available()):
+            QMessageBox.information(self, self.tr("全屏避让"),
+                                    self.tr("当前仅 Windows 原生桌宠且系统托盘可用时支持。"))
+            return
+        self._fullscreen.set_enabled(enabled)
+        self._sync_presentation_actions()
 
     def _position_compact_assistant(self):
         assistant = getattr(self, "_pet_assistant", None)
@@ -1180,11 +1245,20 @@ class PetWidget(QWidget):
         self._perch_action = Action(QIcon(), self.tr("固定栖息于屏幕右下角"),
                                     triggered=self._toggle_perch)
         self._sync_perch_action()
+        self._minimal_action = Action(QIcon(), self.tr("开启极简桌面"),
+                                      triggered=self._toggle_minimal_desktop)
+        self._quiet_action = Action(QIcon(), self.tr("开启安静陪伴"),
+                                    triggered=self._toggle_quiet_desktop)
+        self._fullscreen_action = Action(QIcon(), self.tr("开启全屏避让（Windows）"),
+                                         triggered=self._toggle_fullscreen_avoidance)
+        self._fullscreen_action.setEnabled(platform == "win32")
+        self._sync_presentation_actions()
         self.StatMenu.addActions([
             Action(FIF.EDIT, self.tr("与角色快速聊天"), triggered=self._show_quick_chat),
             self._click_through_action,
             self._perch_action,
             Action(QIcon(), self.tr("回到桌面右下角"), triggered=self._return_to_desktop_corner),
+            self._minimal_action, self._quiet_action, self._fullscreen_action,
         ])
         self.StatMenu.addSeparator()
         self.StatMenu.addMenu(self.act_menu)
@@ -1627,10 +1701,11 @@ class PetWidget(QWidget):
         canvas_w = canvas.width if canvas is not None and canvas.enabled else self.pet_conf.width
         canvas_h = canvas.height if canvas is not None and canvas.enabled else self.pet_conf.height
         base_extra = 0
-        if self._perch.enabled:
+        if self._perch.enabled and not self._minimal_desktop:
             base_extra = self._perch_base.height() + max(0, self.petlayout.spacing())
-        self.setFixedSize( int(max(self.tomato_time.width()+statbar_h,canvas_w*settings.tunable_scale)),
-                           int(2*statbar_h+canvas_h*settings.tunable_scale) + base_extra
+        status_extra = 0 if self._minimal_desktop else 2*statbar_h
+        self.setFixedSize( max(1, int(max(self.tomato_time.width()+statbar_h,canvas_w*settings.tunable_scale))),
+                           max(1, int(status_extra+canvas_h*settings.tunable_scale) + base_extra)
                          )
         self._perch_base.setFixedWidth(min(96, max(1, self.width()-12)))
 

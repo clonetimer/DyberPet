@@ -78,6 +78,39 @@ class DesktopPresenceQtTests(unittest.TestCase):
         set_flag_preserving_window(self.window, Qt.WindowStaysOnTopHint, False)
         self.assertFalse(self.window.isVisible())
 
+    def test_fullscreen_only_restores_its_own_hide_and_can_be_disabled(self):
+        from DyberPet.assistant.desktop_presence import FullscreenAvoidance
+        state = {"active": True, "eligible": True}
+        controller = FullscreenAvoidance(
+            self.window, lambda: state["active"], lambda: state["eligible"])
+        self.addCleanup(controller.set_enabled, False)
+        transitions = []
+        controller.changed.connect(transitions.append)
+        controller.set_enabled(True)
+        self.assertTrue(controller.hidden_by_us)
+        self.assertFalse(self.window.isVisible())
+        state["active"] = False
+        controller.tick()
+        self.assertTrue(self.window.isVisible())
+        self.assertEqual(transitions, [True, False])
+        self.window.hide()
+        state["active"] = True
+        controller.tick()
+        controller.set_enabled(False)
+        self.assertFalse(self.window.isVisible())
+        self.assertEqual(transitions, [True, False])
+
+    def test_fullscreen_never_reveals_alternate_engine(self):
+        from DyberPet.assistant.desktop_presence import FullscreenAvoidance
+        eligible = [True]
+        controller = FullscreenAvoidance(self.window, lambda: True, lambda: eligible[0])
+        self.addCleanup(controller.set_enabled, False)
+        controller.set_enabled(True)
+        eligible[0] = False
+        controller.tick()
+        controller.set_enabled(False)
+        self.assertFalse(self.window.isVisible())
+
     def test_fixed_perch_pins_after_movement_and_work_area_change(self):
         from DyberPet.assistant.desktop_presence import FixedPerch, bottom_right_position
         area = QRect(-900, 20, 900, 700)

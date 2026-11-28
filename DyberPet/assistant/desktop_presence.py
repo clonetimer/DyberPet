@@ -118,3 +118,56 @@ class FixedPerch(QObject):
         pos = bottom_right_position(area, self._window.size())
         if self._window.pos() != pos:
             self._window.move(pos)
+
+
+class FullscreenAvoidance(QObject):
+    """Hide only a window that this controller actually hid; never reveal Doro."""
+    changed = Signal(bool)
+
+    def __init__(self, window, detect, eligible):
+        super().__init__(window)
+        self._window = window
+        self._detect = detect
+        self._eligible = eligible
+        self.enabled = False
+        self.hidden_by_us = False
+        self._timer = QTimer(self)
+        self._timer.setInterval(750)
+        self._timer.timeout.connect(self.tick)
+
+    def set_enabled(self, enabled):
+        self.enabled = bool(enabled)
+        if self.enabled:
+            self._timer.start()
+            self.tick()
+        else:
+            self._timer.stop()
+            self._restore()
+
+    def _restore(self):
+        if not self.hidden_by_us:
+            return
+        self.hidden_by_us = False
+        if self._eligible():
+            old = self._window.testAttribute(Qt.WA_ShowWithoutActivating)
+            self._window.setAttribute(Qt.WA_ShowWithoutActivating, True)
+            self._window.show()
+            self._window.setAttribute(Qt.WA_ShowWithoutActivating, old)
+        self.changed.emit(False)
+
+    def tick(self):
+        if not self.enabled:
+            return
+        if not self._eligible():
+            # Another engine or explicit owner has taken over the sprite.
+            if self.hidden_by_us:
+                self.hidden_by_us = False
+                self.changed.emit(False)
+            return
+        active = self._detect()
+        if active and self._window.isVisible() and not self.hidden_by_us:
+            self.hidden_by_us = True
+            self._window.hide()
+            self.changed.emit(True)
+        elif not active:
+            self._restore()

@@ -210,6 +210,7 @@ class DyberPetApp(QApplication):
         # Main Widget - others
         self.p.setup_notification.connect(self.note.setup_notification)
         self.p.setup_bubbleText.connect(self.note.setup_bubbleText)
+        self.p.desktop_presentation_changed.connect(self.note.set_desktop_presentation)
         self.p.change_note.connect(self.note.change_pet)
         self.p.change_note.connect(self.conp.charCardInterface._finishStateTooltip)
         self.p.close_bubble.connect(self.note.close_bubble)

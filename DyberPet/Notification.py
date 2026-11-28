@@ -26,6 +26,7 @@ from DyberPet.utils import *
 from DyberPet.conf import *
 
 import DyberPet.settings as settings
+from DyberPet.assistant.presentation_policy import show_toast, show_bubble
 
 basedir = settings.BASEDIR
 
@@ -90,6 +91,8 @@ class DPNote(QWidget):
         self.type_dict = {}
         self.sound_playing = []
         self.exist_bubble_types = {}
+        self._desktop_quiet = False
+        self._desktop_fullscreen = False
 
         if platform == 'win32':
             self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.SubWindow)
@@ -186,6 +189,20 @@ class DPNote(QWidget):
         self.item_dislike = pet_cof.get('item_dislike', [])
 
 
+    def set_desktop_presentation(self, quiet, fullscreen):
+        self._desktop_quiet = bool(quiet)
+        self._desktop_fullscreen = bool(fullscreen)
+        if self._desktop_quiet or self._desktop_fullscreen:
+            for entry in self.sound_dict.values():
+                player = entry["sound"]
+                if player.isPlaying():
+                    player.stop()
+        if fullscreen:
+            # Hide existing ordinary toasts; their own timers still expire.
+            # Leave countdown/feeding bubble state to its native lifecycle.
+            for widget in list(self.note_dict.values()):
+                QWidget.hide(widget)
+
     def setup_notification(self, note_type, message=''):
         # 排队 避免显示冲突
         while self.note_in_prepare:
@@ -217,7 +234,8 @@ class DPNote(QWidget):
             note_type_use = 'system'
 
         note_index = str(uuid.uuid4())
-        if message != '' and settings.toaster_on:
+        if (message != '' and settings.toaster_on
+                and show_toast(note_type, self._desktop_quiet, self._desktop_fullscreen)):
             mergeable_type, merge_num, unmatched_text = self.check_note_merge(note_type, message)
             if mergeable_type:
                 mergeable_type = (mergeable_type, unmatched_text)
@@ -252,6 +270,8 @@ class DPNote(QWidget):
             self.noteToLog.emit(icon, message)
 
     def play_audio(self, note_type, note_index):
+        if self._desktop_quiet or self._desktop_fullscreen:
+            return
         # 播放声音
         sound_key = self.icon_dict[note_type]['sound']
         sound_pty = self.sound_dict[sound_key]['priority']
@@ -319,6 +339,11 @@ class DPNote(QWidget):
         return mergeable_type, merge_num, unmatched_text
     
     def setup_bubbleText(self, bubble_dict, pos_x, pos_y):
+        if not show_bubble(bubble_dict, self._desktop_quiet, self._desktop_fullscreen):
+            message = bubble_dict.get("message", "")
+            if message:
+                self.noteToLog.emit(self.icon_dict["system"]["image"], message)
+            return
         # 排队 避免显示冲突
         while self.bubble_in_prepare:
             time.sleep(1)
